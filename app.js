@@ -1,0 +1,482 @@
+/* Basement inventory — sections, numbered totes, photos, handwritten-list reading and search.
+   Data lives on the phone (IndexedDB) and can sync between phones through Firebase (Settings). */
+'use strict';
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const rid = (n = 16) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
+const lsGet = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const app = $('#app');
+
+/* ---------- local storage (IndexedDB) ---------- */
+const idb = (() => {
+  let p;
+  const open = () => p || (p = new Promise((res, rej) => {
+    const r = indexedDB.open('basement', 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('kv'); r.result.createObjectStore('photos'); };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const tx = (store, mode, fn) => open().then((db) => new Promise((res, rej) => {
+    const t = db.transaction(store, mode); const req = fn(t.objectStore(store));
+    t.oncomplete = () => res(req && req.result); t.onerror = () => rej(t.error);
+  }));
+  return {
+    get: (st, k) => tx(st, 'readonly', (s) => s.get(k)),
+    put: (st, k, v) => tx(st, 'readwrite', (s) => s.put(v, k)),
+    del: (st, k) => tx(st, 'readwrite', (s) => s.delete(k)),
+  };
+})();
+
+const S = { zones: {}, bins: {} };      // records: {id, u (updated ms), del?, ...}
+let saveT = 0;
+const saveLocal = () => { clearTimeout(saveT); saveT = setTimeout(() => idb.put('kv', 'state', S).catch(() => toast('Could not save on this phone — storage may be full.')), 300); };
+const live = (col) => Object.values(S[col]).filter((r) => !r.del);
+
+function put(col, id, fields, delay = 800) {
+  const rec = { ...(S[col][id] || {}), ...fields, id, u: Date.now() };
+  S[col][id] = rec; saveLocal(); Sync.push(col, rec, delay);
+  return rec;
+}
+const remove = (col, id) => put(col, id, { del: true }, 0);
+
+/* ---------- photos ---------- */
+const mem = new Map();
+async function shrink(file, max = 1280, q = 0.72) {
+  try {
+    const bm = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const s = Math.min(1, max / Math.max(bm.width, bm.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bm.width * s); c.height = Math.round(bm.height * s);
+    c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', q);
+  } catch {
+    return new Promise((res, rej) => { const img = new Image(); const u = URL.createObjectURL(file); img.onload = () => { const s = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u); res(c.toDataURL('image/jpeg', q)); }; img.onerror = rej; img.src = u; });
+  }
+}
+async function addPhotos(files) {
+  const ids = []; let i = 0;
+  for (const f of files) {
+    i++; toast(files.length > 1 ? `Saving photo ${i} of ${files.length}…` : 'Saving photo…', 60000);
+    try { const d = await shrink(f); const id = 'p' + Date.now().toString(36) + rid(6); await idb.put('photos', id, d); mem.set(id, d); Sync.pushPhoto(id, d); ids.push(id); }
+    catch { toast('One photo could not be read.'); }
+  }
+  if (ids.length) toast(ids.length === 1 ? 'Photo saved' : `${ids.length} photos saved`);
+  return ids;
+}
+async function getPhoto(id) {
+  if (mem.has(id)) return mem.get(id);
+  let d = await idb.get('photos', id).catch(() => null);
+  if (!d) d = await Sync.pullPhoto(id);
+  if (d) { mem.set(id, d); if (mem.size > 120) mem.delete(mem.keys().next().value); }
+  return d;
+}
+function hydrate(root = document) {
+  root.querySelectorAll('img[data-pid]:not([src])').forEach((img) => getPhoto(img.dataset.pid).then((d) => { if (d) img.src = d; else img.alt = 'Photo not on this phone yet'; }));
+}
+function dropPhoto(id) { idb.del('photos', id).catch(() => {}); mem.delete(id); Sync.delPhoto(id); }
+
+/* ---------- Firebase sync (optional, shared with family) ---------- */
+const SYNC_KEY = 'basement.sync.v1', UP_KEY = 'basement.uploaded.v1';
+const Sync = {
+  on: false, ref: null, cfg: null, state: 'off', timers: new Map(),
+  key() { return this.cfg ? 'BIN1.' + btoa(unescape(encodeURIComponent(JSON.stringify(this.cfg)))) : ''; },
+  loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load Firebase — check the internet connection.')); document.head.appendChild(s); }); },
+  async start(cfg) {
+    this.state = 'connecting'; stats();
+    const v = '10.12.2', b = 'https://www.gstatic.com/firebasejs/' + v + '/';
+    if (!window.firebase) { await this.loadScript(b + 'firebase-app-compat.js'); await this.loadScript(b + 'firebase-auth-compat.js'); await this.loadScript(b + 'firebase-firestore-compat.js'); }
+    const fapp = firebase.apps.length ? firebase.app() : firebase.initializeApp(cfg.c);
+    const fs = firebase.firestore(fapp);
+    try { await fs.enablePersistence({ synchronizeTabs: true }); } catch {}
+    await firebase.auth(fapp).signInAnonymously();
+    this.cfg = cfg; this.ref = fs.collection('families').doc(cfg.k); this.on = true; lsSet(SYNC_KEY, cfg);
+    let first = { zones: true, bins: true };
+    for (const col of ['zones', 'bins']) {
+      this.ref.collection(col).onSnapshot({ includeMetadataChanges: false }, (snap) => {
+        let changed = false;
+        snap.docChanges().forEach((c) => {
+          const d = c.doc.data(), cur = S[col][c.doc.id];
+          if (!cur || (d.u || 0) > (cur.u || 0)) { S[col][c.doc.id] = { ...d, id: c.doc.id }; changed = true; }
+        });
+        if (first[col] && !snap.metadata.fromCache) { first[col] = false; this.upload(col, snap); }
+        this.state = 'on'; if (changed) { saveLocal(); refresh(); } else stats();
+      }, (e) => { this.state = 'error'; stats(); toast('Sync stopped: ' + (e.code === 'permission-denied' ? 'Firebase rules or Anonymous sign-in are not set up.' : e.message), 8000); });
+    }
+  },
+  upload(col, snap) { // send anything this phone has that the shared copy is missing or older
+    const remote = {}; snap.docs.forEach((d) => { remote[d.id] = d.data().u || 0; });
+    Object.values(S[col]).forEach((r) => { if (!(r.id in remote) || (r.u || 0) > remote[r.id]) this.ref.collection(col).doc(r.id).set(r).catch(() => {}); });
+    if (col === 'bins') this.uploadPhotos();
+  },
+  async uploadPhotos() {
+    const done = new Set(lsGet(UP_KEY) || []);
+    const ids = [...live('zones').flatMap((z) => z.photos || []), ...live('bins').flatMap((b) => Object.values(b.photos || {}).flat())];
+    for (const id of ids) { if (done.has(id)) continue; const d = await idb.get('photos', id).catch(() => null); if (d) await this.pushPhoto(id, d); }
+  },
+  push(col, rec, delay) {
+    if (!this.on) return;
+    const k = col + '/' + rec.id; clearTimeout(this.timers.get(k));
+    this.timers.set(k, setTimeout(() => { this.timers.delete(k); this.ref.collection(col).doc(rec.id).set(S[col][rec.id] || rec).catch((e) => toast('Sync: ' + e.message)); }, delay));
+  },
+  flush() { for (const [k, t] of this.timers) { clearTimeout(t); const [col, id] = k.split('/'); if (S[col][id]) this.ref.collection(col).doc(id).set(S[col][id]).catch(() => {}); } this.timers.clear(); },
+  async pushPhoto(id, d) {
+    if (!this.on) return;
+    try { await this.ref.collection('photos').doc(id).set({ d, u: Date.now() }); const s = new Set(lsGet(UP_KEY) || []); s.add(id); lsSet(UP_KEY, [...s]); }
+    catch (e) { toast('Photo sync: ' + e.message); }
+  },
+  async pullPhoto(id) {
+    if (!this.on) return null;
+    try { const s = await this.ref.collection('photos').doc(id).get(); const d = s.exists ? s.data().d : null; if (d) idb.put('photos', id, d).catch(() => {}); return d; } catch { return null; }
+  },
+  delPhoto(id) { if (this.on) this.ref.collection('photos').doc(id).delete().catch(() => {}); },
+  stop() { lsSet(SYNC_KEY, null); location.reload(); },
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden && Sync.on) Sync.flush(); });
+
+function parseSetup(text) {
+  text = String(text || '').trim();
+  if (text.startsWith('BIN1.')) { try { const o = JSON.parse(decodeURIComponent(escape(atob(text.slice(5))))); if (o.c?.apiKey && o.k) return o; } catch {} return null; }
+  const m = text.match(/\{[\s\S]*\}/); if (!m) return null;
+  try {
+    const json = m[0].replace(/\/\/.*$/gm, '').replace(/([{,]\s*)([A-Za-z_$][\w$]*)\s*:/g, '$1"$2":').replace(/'/g, '"').replace(/,\s*}/g, '}');
+    const c = JSON.parse(json); if (!c.apiKey || !c.projectId) return null;
+    return { c, k: rid(20) };
+  } catch { return null; }
+}
+
+/* ---------- reading photos: Claude (best) or on-phone text reader (free) ---------- */
+const AI_KEY = 'basement.ai.v1';   // stays on this phone only, never synced
+let AI = lsGet(AI_KEY) || { key: '', model: 'claude-sonnet-5-5' };
+const hasClaude = () => !!(AI.key || '').trim();
+const hasPhoneReader = () => !!(window.Android && Android.canRead && Android.canRead());
+const NOTE_PROMPT = `These photos show a handwritten list of what is inside one storage tote. Transcribe it.
+Return only JSON: {"name":"short title for the tote if the note has one, else empty","items":[{"n":"item name","q":"quantity if written, else empty"}],"notes":"any other text on the note that is not an item, else empty"}.
+Fix obvious spelling, keep the writer's words, one entry per item, do not invent anything you cannot read. If several photos, combine them without duplicates.`;
+const IN_PROMPT = `These photos show the inside of one storage tote. List the distinct things you can actually see in it.
+Return only JSON: {"items":[{"n":"short plain name, e.g. Christmas lights, extension cord, kids winter boots","q":"count if clearly countable, else empty"}]}.
+Skip the tote itself, packaging and anything you are unsure of. At most 40 items.`;
+async function askClaude(prompt, dataUrls) {
+  const content = [...dataUrls.map((d) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: d.split(',')[1] } })), { type: 'text', text: prompt }];
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': AI.key.trim(), 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+    body: JSON.stringify({ model: AI.model || 'claude-sonnet-5-5', max_tokens: 2000, messages: [{ role: 'user', content }] }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(r.status === 401 ? 'The Claude API key was not accepted. Check it in Settings.' : (j.error?.message || 'Claude error ' + r.status));
+  const text = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+  const m = text.match(/\{[\s\S]*\}/); if (!m) throw new Error('Claude did not return a list.');
+  return JSON.parse(m[0]);
+}
+const ocrWait = new Map();
+window.__ocr = (id, text, err) => { const w = ocrWait.get(id); if (!w) return; ocrWait.delete(id); err ? w.rej(new Error(err)) : w.res(text); };
+function phoneRead(dataUrl) {
+  return new Promise((res, rej) => { const id = rid(8); ocrWait.set(id, { res, rej }); Android.readText(id, dataUrl.split(',')[1]); setTimeout(() => { if (ocrWait.has(id)) { ocrWait.delete(id); rej(new Error('Reading took too long.')); } }, 30000); });
+}
+function linesToItems(text) {
+  const out = []; let name = '';
+  String(text || '').split(/\n+/).forEach((raw, i) => {
+    let l = raw.replace(/^[\s\-–—•*·>□☐✓✔]+/, '').replace(/^\d{1,2}[.)]\s+/, '').trim();
+    if (l.length < 2) return;
+    if (i === 0 && /:$/.test(l)) { name = l.replace(/:$/, ''); return; }
+    let q = '', m;
+    if ((m = l.match(/^(\d+)\s*[x×]?\s+(.+)$/i))) { q = m[1]; l = m[2]; }
+    else if ((m = l.match(/^(.+?)\s*(?:[x×]\s*(\d+)|\((\d+)\)|[-–:]\s*(\d+))$/i))) { l = m[1]; q = m[2] || m[3] || m[4]; }
+    out.push({ n: l.trim(), q });
+  });
+  return { name, items: out };
+}
+
+/* ---------- UI helpers ---------- */
+function toast(m, ms = 3500) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), ms); }
+function ask(msg, ok = 'Delete') { return new Promise((r) => { $('#dlgMsg').textContent = msg; $('#dlgOk').textContent = ok; $('#dlg').hidden = false; $('#dlgOk').onclick = () => { $('#dlg').hidden = true; r(true); }; $('#dlgNo').onclick = () => { $('#dlg').hidden = true; r(false); }; }); }
+const Z = (id) => (S.zones[id] && !S.zones[id].del ? S.zones[id] : null);
+const B = (id) => (S.bins[id] && !S.bins[id].del ? S.bins[id] : null);
+const zname = (id) => Z(id)?.name || (Z(id) ? 'Section ' + Z(id).letter : 'Not on a section');
+const num = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true });
+const sortZ = () => live('zones').sort((a, b) => num(a.letter, b.letter));
+const binsIn = (zid) => live('bins').filter((b) => (Z(b.zoneId) ? b.zoneId : '') === zid).sort((a, b) => num(a.code, b.code));
+const nItems = (b) => (b.items || []).length;
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const binThumb = (b) => (b.photos?.in || [])[0] || (b.photos?.out || [])[0] || (b.photos?.note || [])[0];
+function nextLetter() { const used = new Set(live('zones').map((z) => z.letter)); for (const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') if (!used.has(c)) return c; let i = 27; while (used.has('Z' + i)) i++; return 'Z' + i; }
+function nextCode(zid) { const pre = Z(zid)?.letter || 'T'; let mx = 0; for (const b of live('bins')) { const m = String(b.code || '').match(/^(.+)-(\d+)$/); if (m && m[1] === pre) mx = Math.max(mx, +m[2]); } return pre + '-' + String(mx + 1).padStart(2, '0'); }
+function hl(text, toks) { text = String(text ?? ''); if (!toks.length) return esc(text); const re = new RegExp('(' + toks.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi'); return text.split(re).map((s, i) => (i % 2 ? '<mark>' + esc(s) + '</mark>' : esc(s))).join(''); }
+const img = (pid, cls = 'thumb') => `<img class="${cls}" data-pid="${esc(pid)}" alt="">`;
+
+/* ---------- routing (#home, #zone-ID, #bin-ID, #settings) ---------- */
+let st = { view: 'home', id: null, q: '' }, fresh = new Set();
+function route() {
+  const h = location.hash.slice(1), m = h.match(/^(zone|bin)-(.+)$/);
+  st.view = m ? m[1] : h === 'settings' ? 'settings' : 'home'; st.id = m ? m[2] : null; fresh = new Set(); render(); scrollTo(0, 0);
+}
+const go = (h) => { if (location.hash === '#' + h) route(); else location.hash = h; };
+window.addEventListener('hashchange', route);
+window.__back = () => {
+  if (!$('#viewer').hidden) { $('#viewer').hidden = true; return 'closed'; }
+  if (!$('#dlg').hidden) { $('#dlgNo').click(); return 'closed'; }
+  if (st.view !== 'home') { if (history.length > 1) history.back(); else go('home'); return 'back'; }
+  if (st.q) { st.q = ''; $('#q').value = ''; render(); return 'cleared'; }
+  return 'exit';
+};
+
+function stats() {
+  const bins = live('bins'), n = bins.reduce((s, b) => s + nItems(b), 0);
+  const sync = Sync.state === 'on' ? '<span class="dot on"></span>Synced' : Sync.state === 'connecting' ? '<span class="dot"></span>Connecting…' : Sync.state === 'error' ? '<span class="dot"></span>Sync off' : '<span class="dot"></span>This phone only';
+  $('#stats').innerHTML = `${plural(bins.length, 'tote')} · ${plural(live('zones').length, 'section')} · ${plural(n, 'item')} &nbsp;·&nbsp; ${sync}`;
+}
+function render() {
+  const home = st.view === 'home';
+  $('#hero').hidden = !home; $('#top').hidden = home;
+  if (home) renderHome(); else if (st.view === 'zone') renderZone(); else if (st.view === 'bin') renderBin(); else renderSettings();
+  hydrate();
+}
+function refresh() {
+  if (st.view === 'home') { renderHome(); hydrate(); }
+  else if (st.view === 'zone') zoneParts(); else if (st.view === 'bin') binParts(false); else stats();
+}
+
+/* ---------- home + search ---------- */
+function binCard(b, toks = [], hits = '') {
+  const t = binThumb(b);
+  return `<button class="card" data-go="bin-${esc(b.id)}">${t ? img(t) : `<span class="badge">${esc(b.code)}</span>`}
+  <span><h3>${t ? `<span class="badge sm">${hl(b.code, toks)}</span> ` : ''}${hl(b.name || 'Untitled tote', toks)}</h3>
+  <p>${hl(zname(b.zoneId), toks)} · ${plural(nItems(b), 'item')}</p>${hits ? `<p class="hits">${hits}</p>` : ''}</span></button>`;
+}
+function zoneCard(z) {
+  const bs = binsIn(z.id), n = bs.reduce((s, b) => s + nItems(b), 0), t = (z.photos || [])[0];
+  return `<button class="card" data-go="zone-${esc(z.id)}">${t ? img(t) : `<span class="badge">${esc(z.letter)}</span>`}
+  <span><h3>${t ? `<span class="badge sm">${esc(z.letter)}</span> ` : ''}${esc(z.name || 'Section ' + z.letter)}</h3><p>${plural(bs.length, 'tote')} · ${plural(n, 'item')}</p></span></button>`;
+}
+function renderHome() {
+  stats();
+  $('#bar').innerHTML = `<button class="sec" data-act="addZone">+ Section</button><button class="pri" data-act="addBin">+ Tote</button>`;
+  const q = st.q.trim().toLowerCase();
+  if (q) {
+    const toks = q.split(/\s+/).filter(Boolean), res = [];
+    for (const b of live('bins')) {
+      const items = b.items || [];
+      const hay = [b.name, b.code, b.notes, zname(b.zoneId), ...items.map((i) => i.n)].join(' ').toLowerCase();
+      if (!toks.every((t) => hay.includes(t))) continue;
+      const hit = items.filter((i) => toks.some((t) => String(i.n).toLowerCase().includes(t)));
+      res.push({ b, hit, score: hit.length * 2 + (toks.some((t) => String(b.name).toLowerCase().includes(t)) ? 1 : 0) });
+    }
+    res.sort((a, b) => b.score - a.score);
+    const zr = live('zones').filter((z) => toks.every((t) => [z.name, z.desc, z.letter].join(' ').toLowerCase().includes(t)));
+    app.innerHTML = `<h2 class="h2">Results <small>${plural(res.length, 'tote')}</small></h2>
+    ${res.length ? `<div class="grid">${res.map((r) => binCard(r.b, toks, r.hit.slice(0, 6).map((i) => hl(i.n, toks) + (i.q ? ` ×${esc(i.q)}` : '')).join(', ') + (r.hit.length > 6 ? ` +${r.hit.length - 6} more` : ''))).join('')}</div>`
+      : `<div class="empty"><b>Nothing found for “${esc(st.q.trim())}”</b>Try a shorter word, like “light” instead of “Christmas lights”.</div>`}
+    ${zr.length ? `<h2 class="h2">Sections</h2><div class="grid">${zr.map(zoneCard).join('')}</div>` : ''}`;
+    return;
+  }
+  const zs = sortZ(), un = binsIn('');
+  if (!zs.length && !un.length) {
+    app.innerHTML = `<div class="empty" style="margin-top:8px"><b>Start with a section</b>A section is one shelf unit or area, like “Shelf A — north wall”. Add one, photograph it, then add the totes on it. Each tote gets a number like A-01 to write on its lid.</div>
+    <p class="note">Sharing with family? Open Settings (gear, top right) to turn on sync.</p>`;
+    return;
+  }
+  app.innerHTML = `<h2 class="h2">Sections <small>${zs.length}</small></h2><div class="grid">${zs.map(zoneCard).join('') || '<div class="empty">No sections yet.</div>'}</div>
+  ${un.length ? `<h2 class="h2">Not on a section <small>${un.length}</small></h2><div class="grid">${un.map((b) => binCard(b)).join('')}</div>` : ''}`;
+}
+
+/* ---------- section ---------- */
+function photoStrip(ids, kind, label) {
+  return `<div class="strip">${(ids || []).map((id) => `<img data-pid="${esc(id)}" data-photo="${esc(id)}" data-kind="${kind}" alt="">`).join('')}
+  <div class="addp"><label class="cam">Camera<input type="file" accept="image/*" capture="environment" data-up="${kind}"></label><label>Gallery<input type="file" accept="image/*" multiple data-up="${kind}"></label></div></div>`;
+}
+function renderZone() {
+  const z = Z(st.id); if (!z) return go('home');
+  $('#topTitle').textContent = 'Section ' + z.letter;
+  $('#bar').innerHTML = `<button class="pri" data-act="addBinHere">+ Tote in this section</button>`;
+  app.innerHTML = `<div class="idhead"><span class="badge">${esc(z.letter)}</span><label class="f" style="margin:0;flex:1"><span>Section name</span><input id="zname" value="${esc(z.name)}" placeholder="e.g. Shelf A — north wall"></label></div>
+  <label class="f"><span>Where is it / notes</span><input id="zdesc" value="${esc(z.desc)}" placeholder="e.g. Left of the stairs, 5 shelves"></label>
+  <div class="pg"><h3>Section photos <small id="zpc"></small></h3><div id="zph"></div></div>
+  <h2 class="h2">Totes here <small id="zcount"></small></h2><div class="tl" id="ztotes"></div>
+  <p style="margin-top:28px"><button class="danger" data-act="delZone">Delete this section</button></p>`;
+  zoneParts();
+}
+function zoneParts() {
+  const z = Z(st.id); if (!z) return go('home');
+  const bs = binsIn(z.id);
+  $('#zcount').textContent = bs.length; $('#zpc').textContent = (z.photos || []).length;
+  $('#ztotes').innerHTML = bs.map((b) => binCard(b)).join('') || '<div class="empty">No totes in this section yet.</div>';
+  $('#zph').innerHTML = photoStrip(z.photos, 'zone', 'Add photo');
+  for (const [k, f] of [['zname', 'name'], ['zdesc', 'desc']]) { const e = $('#' + k); if (e && document.activeElement !== e && e.value !== (z[f] || '')) e.value = z[f] || ''; }
+  hydrate(app);
+}
+
+/* ---------- tote ---------- */
+function renderBin() {
+  const b = B(st.id); if (!b) return go('home');
+  $('#bar').innerHTML = '';
+  const readHint = hasClaude() ? '' : hasPhoneReader()
+    ? '<p class="note">Reads printed and neat handwriting on the phone for free. For messy handwriting and the “inside photos” button, add a Claude API key in Settings.</p>'
+    : '<p class="note">To read handwriting, add a Claude API key in Settings — or install the Android app, which reads neat writing for free.</p>';
+  app.innerHTML = `<div class="idhead"><input class="code" id="bcode" value="${esc(b.code)}" aria-label="Tote number"><label class="f" style="margin:0;flex:1"><span>Tote name</span><input id="bname" value="${esc(b.name)}" placeholder="e.g. Christmas decorations"></label></div>
+  <label class="f"><span>Section</span><select id="bzone"><option value="">Not on a section</option>${sortZ().map((z) => `<option value="${esc(z.id)}">${esc(z.letter)} — ${esc(z.name || 'Section ' + z.letter)}</option>`).join('')}</select></label>
+  <div class="pg"><h3>Handwritten list <small id="cnote"></small></h3><div id="pnote"></div>
+    <button class="ai pri" data-act="readNote" ${hasClaude() || hasPhoneReader() ? '' : 'disabled'}>Read my list → fill in items</button>${readHint}</div>
+  <div class="pg"><h3>Inside the tote <small id="cin"></small></h3><div id="pin"></div>
+    <button class="ai sec" data-act="readInside" ${hasClaude() ? '' : 'hidden'}>Identify items from inside photos</button></div>
+  <div class="pg"><h3>Items <small id="icount"></small></h3><div class="items" id="items"></div>
+    <div class="addrow"><input id="newItem" placeholder="Add an item" enterkeyhint="done"><input id="newQty" placeholder="Qty" inputmode="numeric"><button class="pri" data-act="addItem">Add</button></div></div>
+  <div class="pg"><h3>Outside / lid <small id="cout"></small></h3><div id="pout"></div></div>
+  <label class="f"><span>Other notes</span><textarea id="bnotes" rows="3" placeholder="Anything else worth remembering"></textarea></label>
+  <p style="margin-top:28px"><button class="danger" data-act="delBin">Delete this tote</button></p>`;
+  binParts(true);
+}
+function itemsHTML(b) {
+  return (b.items || []).map((it, i) => `<div class="item${fresh.has(String(it.n).toLowerCase()) ? ' new' : ''}" data-i="${i}"><input class="in" value="${esc(it.n)}" aria-label="Item name"><input class="iq" value="${esc(it.q)}" placeholder="Qty" inputmode="numeric" aria-label="Quantity"><button class="x" aria-label="Remove item">×</button></div>`).join('')
+    || '<p class="note">No items yet. Photograph your handwritten list above, or add items one by one.</p>';
+}
+function binParts(force) {
+  const b = B(st.id); if (!b) return go('home');
+  const ph = b.photos || {};
+  const it = $('#items'); if (it && (force || !it.contains(document.activeElement))) it.innerHTML = itemsHTML(b);
+  $('#icount').textContent = nItems(b);
+  for (const k of ['in', 'note', 'out']) { $('#p' + k).innerHTML = photoStrip(ph[k], k); $('#c' + k).textContent = (ph[k] || []).length; }
+  for (const [k, f] of [['bcode', 'code'], ['bname', 'name'], ['bnotes', 'notes']]) { const e = $('#' + k); if (e && document.activeElement !== e && e.value !== (b[f] || '')) e.value = b[f] || ''; }
+  const sel = $('#bzone'); if (sel && document.activeElement !== sel) sel.value = Z(b.zoneId) ? b.zoneId : '';
+  $('#topTitle').textContent = 'Tote ' + (b.code || '');
+  hydrate(app);
+}
+function mergeItems(got, name, notes) {
+  const b = B(st.id), items = [...(b.items || [])], have = new Set(items.map((i) => String(i.n).toLowerCase()));
+  let added = 0; fresh = new Set();
+  for (const i of got) { const n = String(i?.n ?? '').trim(); if (!n) continue; const k = n.toLowerCase(); if (have.has(k)) continue; have.add(k); items.push({ n, q: String(i?.q ?? '').trim() }); fresh.add(k); added++; }
+  const f = { items };
+  if (name && !b.name) f.name = String(name);
+  if (notes && !String(b.notes || '').includes(notes)) f.notes = [b.notes, String(notes)].filter(Boolean).join('\n');
+  put('bins', b.id, f, 0); binParts(true);
+  toast(added ? `Added ${plural(added, 'item')} — new ones are outlined in yellow. Fix anything misread.` : 'No new items found in the photo.', 6000);
+}
+async function readPhotos(kind, btn) {
+  const b = B(st.id); if (!b) return;
+  const ids = (b.photos?.[kind] || []).slice(kind === 'note' ? -3 : -4);
+  if (!ids.length) return toast(kind === 'note' ? 'Take a photo of your handwritten list first.' : 'Take a photo of the inside first.');
+  const label = btn.textContent; btn.disabled = true; btn.textContent = 'Reading photos…';
+  try {
+    const imgs = (await Promise.all(ids.map(getPhoto))).filter(Boolean);
+    if (!imgs.length) throw new Error('The photos are not on this phone yet — wait for sync.');
+    if (hasClaude()) {
+      const r = await askClaude(kind === 'note' ? NOTE_PROMPT : IN_PROMPT, imgs);
+      mergeItems(r.items || [], kind === 'note' ? r.name : '', kind === 'note' ? r.notes : '');
+    } else {
+      let text = ''; for (const d of imgs) text += (await phoneRead(d)) + '\n';
+      const r = linesToItems(text); mergeItems(r.items, r.name, '');
+    }
+  } catch (e) { toast(e.message || 'Could not read the photo — try a closer, brighter shot.', 7000); }
+  finally { btn.disabled = false; btn.textContent = label; }
+}
+
+/* ---------- settings ---------- */
+function renderSettings() {
+  $('#topTitle').textContent = 'Settings'; $('#bar').innerHTML = '';
+  const k = Sync.key();
+  app.innerHTML = `<div class="pg"><h3>Share with family <small>${Sync.state === 'on' ? 'Synced' : Sync.on ? 'Connecting' : 'Off'}</small></h3>
+  ${Sync.on ? `<p>This phone is synced. To add your wife's phone, install the app there, open Settings and paste this <b>sync key</b>:</p>
+    <div class="key" id="synckey">${esc(k)}</div><div class="row" style="margin-top:10px"><button class="pri" data-act="copyKey">Copy sync key</button><button class="ghost" data-act="stopSync">Turn off sync on this phone</button></div>
+    <p class="note">Anyone with this key can see and change the inventory. Only send it to family.</p>`
+  : `<p>Sync lets you and your wife see the same totes, photos and search on both phones. It's free with a Google Firebase project.</p>
+    <ul class="steps"><li><b>Already synced on another phone?</b> Copy the sync key there (Settings) and paste it below.</li>
+    <li><b>First phone?</b> Paste your <b>firebaseConfig</b> from Firebase. The steps are in the app's README on GitHub. If you set up Firebase for your Today app, you can reuse that same project.</li></ul>
+    <textarea id="syncIn" rows="5" placeholder="Paste firebaseConfig { ... }  or a sync key BIN1...."></textarea>
+    <button class="pri ai" data-act="startSync">Connect</button>`}
+  </div>
+  <div class="pg"><h3>Reading handwriting</h3>
+    <p class="note" style="margin-top:6px">${hasPhoneReader() ? 'This Android app already reads neat writing for free, on the phone. ' : ''}A Claude API key reads messy handwriting much better and unlocks “Identify items from inside photos”. Get one at console.anthropic.com — each photo costs about a cent. The key stays on this phone only.</p>
+    <label class="f"><span>Claude API key</span><input id="aikey" type="password" autocomplete="off" value="${esc(AI.key)}" placeholder="sk-ant-..."></label>
+    <label class="f"><span>Model</span><select id="aimodel"><option value="claude-sonnet-5-5">Claude Sonnet 5.5 (best for handwriting)</option><option value="claude-haiku-5-5">Claude Haiku 5.5 (faster, lower cost)</option></select></label>
+  </div>
+  <div class="pg"><h3>About</h3><p class="note">Everything is saved on this phone. With sync on, a copy is kept in your Firebase project so other phones can see it.</p></div>`;
+  $('#aimodel').value = AI.model || 'claude-sonnet-5-5';
+}
+
+/* ---------- actions ---------- */
+function newZone() { const id = 'z' + rid(10); put('zones', id, { letter: nextLetter(), name: '', desc: '', photos: [], created: Date.now() }, 0); go('zone-' + id); }
+function newBin(zid = '') { const id = 'b' + rid(10), code = nextCode(zid); put('bins', id, { code, name: '', zoneId: zid, items: [], notes: '', photos: { in: [], note: [], out: [] }, created: Date.now() }, 0); go('bin-' + id); toast(`Tote ${code} created — write that number on its lid.`, 5000); }
+function addItem() {
+  const n = $('#newItem').value.trim(); if (!n) return;
+  const b = B(st.id); put('bins', b.id, { items: [...(b.items || []), { n, q: $('#newQty').value.trim() }] }, 0);
+  $('#newItem').value = ''; $('#newQty').value = ''; binParts(true); $('#newItem').focus();
+}
+$('#q').addEventListener('input', (e) => { st.q = e.target.value; renderHome(); hydrate(); });
+$('#back').onclick = () => window.__back();
+$('#openSettings').onclick = () => go('settings');
+
+document.addEventListener('click', async (e) => {
+  const t = e.target.closest('button,[data-photo]'); if (!t) return;
+  if (t.dataset.go) return go(t.dataset.go);
+  if (t.dataset.photo) return openViewer(t.dataset.photo, t.dataset.kind, t.src);
+  const row = t.closest('.item');
+  if (row && t.classList.contains('x')) { const b = B(st.id), items = [...(b.items || [])]; items.splice(+row.dataset.i, 1); put('bins', b.id, { items }, 0); return binParts(true); }
+  switch (t.dataset.act) {
+    case 'addZone': return newZone();
+    case 'addBin': return newBin('');
+    case 'addBinHere': return newBin(st.id);
+    case 'addItem': return addItem();
+    case 'readNote': return readPhotos('note', t);
+    case 'readInside': return readPhotos('in', t);
+    case 'delZone': {
+      const z = Z(st.id), bs = binsIn(z.id);
+      if (!(await ask(`Delete section ${z.letter}?${bs.length ? ` Its ${plural(bs.length, 'tote')} will be kept, just not on a section.` : ''}`))) return;
+      bs.forEach((b) => put('bins', b.id, { zoneId: '' }, 0)); (z.photos || []).forEach(dropPhoto); remove('zones', z.id); return go('home');
+    }
+    case 'delBin': {
+      const b = B(st.id); if (!(await ask(`Delete tote ${b.code} with its item list and photos?`))) return;
+      Object.values(b.photos || {}).flat().forEach(dropPhoto); remove('bins', b.id); return go('home');
+    }
+    case 'startSync': {
+      const o = parseSetup($('#syncIn').value);
+      if (!o) return toast('That doesn\'t look like a firebaseConfig or a sync key.', 5000);
+      t.disabled = true; t.textContent = 'Connecting…';
+      try { await Sync.start(o); toast('Sync is on. Copy the sync key for your wife\'s phone.', 6000); renderSettings(); }
+      catch (er) { toast(er.code === 'auth/operation-not-allowed' || er.code === 'auth/admin-restricted-operation' ? 'Turn on Anonymous sign-in in Firebase → Authentication.' : 'Could not connect: ' + er.message, 8000); t.disabled = false; t.textContent = 'Connect'; }
+      return;
+    }
+    case 'copyKey': try { await navigator.clipboard.writeText(Sync.key()); toast('Sync key copied'); } catch { const r = document.createRange(); r.selectNodeContents($('#synckey')); getSelection().removeAllRanges(); getSelection().addRange(r); toast('Key selected — tap Copy'); } return;
+    case 'stopSync': if (await ask('Turn off sync on this phone? Your totes stay on this phone; other phones keep theirs.', 'Turn off')) Sync.stop(); return;
+  }
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.target.id === 'newItem' || e.target.id === 'newQty')) { e.preventDefault(); addItem(); } });
+document.addEventListener('input', (e) => {
+  const t = e.target, id = st.id;
+  const map = { zname: ['zones', 'name'], zdesc: ['zones', 'desc'], bname: ['bins', 'name'], bcode: ['bins', 'code'], bnotes: ['bins', 'notes'] };
+  if (map[t.id]) { const [c, f] = map[t.id]; put(c, id, { [f]: t.value }); if (t.id === 'bcode') $('#topTitle').textContent = 'Tote ' + t.value; return; }
+  if (t.id === 'aikey') { AI.key = t.value.trim(); lsSet(AI_KEY, AI); return; }
+  const row = t.closest('.item');
+  if (row) { const b = B(id), items = (b.items || []).map((x) => ({ ...x })), i = +row.dataset.i; if (!items[i]) return; if (t.classList.contains('in')) items[i].n = t.value; else items[i].q = t.value; put('bins', id, { items }); }
+});
+document.addEventListener('change', async (e) => {
+  const t = e.target;
+  if (t.id === 'bzone') { put('bins', st.id, { zoneId: t.value }, 0); return; }
+  if (t.id === 'aimodel') { AI.model = t.value; lsSet(AI_KEY, AI); return; }
+  if (t.dataset.up && t.files?.length) {
+    const kind = t.dataset.up, files = [...t.files], id = st.id; t.value = '';
+    const ids = await addPhotos(files); if (!ids.length) return;
+    if (kind === 'zone') { const z = Z(id); put('zones', id, { photos: [...(z.photos || []), ...ids] }, 0); if (st.view === 'zone') zoneParts(); }
+    else {
+      const b = B(id), ph = { in: [], note: [], out: [], ...(b.photos || {}) }; ph[kind] = [...(ph[kind] || []), ...ids]; put('bins', id, { photos: ph }, 0);
+      if (st.view === 'bin' && st.id === id) { binParts(false); if (kind === 'note' && (hasClaude() || hasPhoneReader())) { const btn = document.querySelector('[data-act=readNote]'); if (btn) readPhotos('note', btn); } }
+    }
+  }
+});
+let vcur = null;
+function openViewer(id, kind, src) { vcur = { id, kind }; $('#vimg').src = src || ''; if (!src) getPhoto(id).then((d) => { if (d) $('#vimg').src = d; }); $('#viewer').hidden = false; }
+$('#vclose').onclick = () => ($('#viewer').hidden = true);
+$('#viewer').addEventListener('click', (e) => { if (e.target.id === 'viewer') $('#viewer').hidden = true; });
+$('#vdel').onclick = async () => {
+  const { id, kind } = vcur; $('#viewer').hidden = true; if (!(await ask('Delete this photo?'))) return;
+  if (kind === 'zone') { const z = Z(st.id); put('zones', z.id, { photos: (z.photos || []).filter((x) => x !== id) }, 0); zoneParts(); }
+  else { const b = B(st.id), ph = { ...(b.photos || {}) }; ph[kind] = (ph[kind] || []).filter((x) => x !== id); put('bins', b.id, { photos: ph }, 0); binParts(false); }
+  dropPhoto(id);
+};
+
+/* ---------- start ---------- */
+(async () => {
+  try { const saved = await idb.get('kv', 'state'); if (saved) { S.zones = saved.zones || {}; S.bins = saved.bins || {}; } }
+  catch { toast('This phone blocked storage — totes will not be saved.', 8000); }
+  route();
+  const cfg = lsGet(SYNC_KEY);
+  if (cfg) Sync.start(cfg).catch((e) => { Sync.state = 'error'; stats(); toast('Sync is offline: ' + e.message, 6000); });
+  if ('serviceWorker' in navigator && location.protocol === 'https:' && !window.Android) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();

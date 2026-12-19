@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#151514">
+<title>Basement inventory</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f2f1ec,#121211);--card:light-dark(#fff,#1d1d1b);--ink:light-dark(#151514,#f1f0ea);--mute:light-dark(#5d5c57,#a8a69e);--line:light-dark(#dcdad2,#33322e);--y:#f5c518;--k:#151514;--red:light-dark(#b3261e,#ff8a80);--ok:light-dark(#1e7d3a,#7ad99a)}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+h1,h2,h3{font-family:Archivo,Inter,sans-serif;line-height:1.08;margin:0}
+button,input,select,textarea{font:inherit;font-size:16px;color:inherit}
+button{cursor:pointer;border:0;border-radius:12px;min-height:44px;padding:0 16px;font-weight:600}
+button:disabled{opacity:.55}
+:focus-visible{outline:3px solid var(--y);outline-offset:2px}
+input,select,textarea{width:100%;min-height:44px;border:1.5px solid var(--line);background:var(--card);border-radius:12px;padding:8px 12px}
+textarea{line-height:1.4}
+[hidden]{display:none!important}
+a{color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.hero{background:var(--k);color:#f4f3ee;padding:calc(16px + env(safe-area-inset-top)) 16px 24px;border-bottom:8px solid var(--y)}
+.w,.wrap{max-width:900px;margin:0 auto}
+.wrap{padding:0 16px}
+.hrow{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.hero h1{font-size:clamp(32px,8vw,46px);font-weight:800}
+.hero h1 span{color:var(--y)}
+.gear{background:#2a2a27;color:#f4f3ee;width:44px;padding:0;display:grid;place-items:center;flex:none}
+.gear svg{width:22px;height:22px}
+.stats{color:#bdbbb3;margin:6px 0 16px;font-size:15px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#7a7870;margin-right:6px;vertical-align:1px}
+.dot.on{background:#5fd07f}
+.sbox{position:relative}
+.sbox input{background:#fff;color:#151514;border:0;min-height:56px;font-size:18px;padding-left:48px;border-radius:14px}
+.sbox svg{position:absolute;left:14px;top:16px;width:24px;height:24px;stroke:#151514}
+.top{background:var(--k);color:#f4f3ee;border-bottom:6px solid var(--y);position:sticky;top:0;z-index:5;padding-top:env(safe-area-inset-top)}
+.top .wrap{display:flex;align-items:center;gap:8px;padding:8px 12px}
+.top button{background:transparent;color:#f4f3ee;padding:0 10px}
+.top b{font-family:Archivo;font-size:18px}
+
+main{padding-top:18px}
+.h2{font-size:24px;font-weight:800;margin:22px 0 10px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.h2 small{font:500 14px Inter;color:var(--mute)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:12px}
+.card{background:var(--card);border:1.5px solid var(--line);border-radius:16px;overflow:hidden;display:flex;gap:12px;align-items:center;padding:10px;text-align:left;width:100%;min-height:84px;font-weight:400;color:var(--ink)}
+.thumb{width:72px;height:72px;flex:none;border-radius:10px;object-fit:cover;background:var(--line)}
+.badge{flex:none;display:grid;place-items:center;width:72px;height:72px;border-radius:10px;background:var(--k);color:var(--y);font:800 22px Archivo;border-bottom:6px solid var(--y)}
+.badge.sm{width:auto;height:auto;padding:2px 8px;font-size:15px;border-bottom-width:3px;border-radius:7px;display:inline-block}
+.card h3{font-size:18px;font-weight:600}
+.card p{margin:2px 0 0;color:var(--mute);font-size:14px}
+.card .hits{color:var(--ink);font-size:15px}
+mark{background:var(--y);color:#151514;border-radius:3px;padding:0 2px}
+.empty{background:var(--card);border:2px dashed var(--line);border-radius:16px;padding:22px;color:var(--mute)}
+.empty b{color:var(--ink);display:block;font-size:18px;margin-bottom:4px}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 30%);display:flex;gap:10px;justify-content:center;z-index:6}
+.bar button{flex:1;max-width:260px;min-height:54px;font-size:17px}
+.pri{background:var(--y);color:#151514}
+.sec{background:#151514;color:#f4f3ee}
+@media (prefers-color-scheme:dark){.sec{background:#2e2e2a}}
+.ghost{background:transparent;border:1.5px solid var(--line)}
+.danger{background:transparent;color:var(--red);border:1.5px solid currentColor}
+.note{font-size:13px;color:var(--mute);margin:8px 0}
+
+.idhead{display:flex;gap:14px;align-items:flex-end;margin-bottom:14px}
+.idhead .code{width:110px;text-align:center;background:var(--k);color:var(--y);font:800 26px Archivo;border:0;border-bottom:6px solid var(--y);min-height:64px;flex:none}
+.f{display:block;margin:12px 0}
+.f>span{display:block;font-size:14px;font-weight:600;color:var(--mute);margin-bottom:4px}
+.pg{background:var(--card);border:1.5px solid var(--line);border-radius:16px;padding:14px;margin:12px 0}
+.pg h3{font-size:18px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.pg h3 small{font:500 13px Inter;color:var(--mute)}
+.strip{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;padding:10px 0 4px}
+.strip img{flex:none;width:120px;height:120px;object-fit:cover;border-radius:10px;scroll-snap-align:start;cursor:pointer;background:var(--line)}
+.addp{flex:none;width:120px;height:120px;display:grid;grid-template-rows:1fr 1fr;gap:6px;scroll-snap-align:start}
+.addp label{border-radius:10px;border:2px dashed var(--line);display:flex;align-items:center;justify-content:center;gap:6px;color:var(--mute);font-weight:600;cursor:pointer;font-size:14px}
+.addp label.cam{border-style:solid;border-color:var(--y);color:var(--ink)}
+.addp input{display:none}
+.ai{width:100%;margin-top:10px}
+.items{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.item{display:grid;grid-template-columns:minmax(0,1fr) 64px 44px;gap:6px}
+.item.new input{border-color:var(--y);border-width:2px}
+.x{background:transparent;color:var(--mute);font-size:22px;padding:0}
+.addrow{display:grid;grid-template-columns:minmax(0,1fr) 64px auto;gap:6px;margin-top:10px}
+.tl{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.key{font:13px/1.4 ui-monospace,monospace;word-break:break-all;background:var(--bg);border:1.5px solid var(--line);border-radius:10px;padding:10px;user-select:all}
+.steps{margin:8px 0 0;padding-left:20px}
+.steps li{margin:4px 0}
+
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));background:var(--k);color:#f4f3ee;padding:12px 16px;border-radius:12px;z-index:20;max-width:calc(100% - 32px);box-shadow:0 6px 24px #0005;border-left:6px solid var(--y)}
+.ov{position:fixed;inset:0;background:#000d;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;gap:12px}
+.ov img{max-width:100%;max-height:75vh;border-radius:10px}
+.ov .row{justify-content:center}
+.dlg{background:var(--card);color:var(--ink);border-radius:16px;padding:20px;max-width:380px;width:100%}
+.dlg p{margin:0 0 16px}
+.dlg .row{justify-content:flex-end}
+</style>
+</head>
+<body>
+<header class="hero" id="hero"><div class="w">
+  <div class="hrow"><h1>Basement <span>inventory</span></h1>
+  <button class="gear" id="openSettings" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></div>
+  <p class="stats" id="stats">Loading…</p>
+  <div class="sbox"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.4"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
+  <input id="q" type="search" placeholder="Find an item… e.g. Christmas lights" autocomplete="off" aria-label="Search items"></div>
+</div></header>
+<div class="top" id="top" hidden><div class="wrap"><button id="back" aria-label="Back">← Back</button><b id="topTitle"></b></div></div>
+<main class="wrap" id="app"></main>
+<div id="toast" hidden role="status"></div>
+<div class="ov" id="viewer" hidden><img id="vimg" alt="Photo"><div class="row"><button class="danger" id="vdel" style="color:#ff8a80">Delete photo</button><button class="pri" id="vclose">Close</button></div></div>
+<div class="ov" id="dlg" hidden><div class="dlg"><p id="dlgMsg"></p><div class="row"><button class="ghost" id="dlgNo">Cancel</button><button class="danger" id="dlgOk">Delete</button></div></div></div>
+<div class="bar" id="bar"></div>
+<script src="app.js"></script>
+</body></html>
