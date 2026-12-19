@@ -45,6 +45,8 @@ android {
 }
 
 dependencies {
+    // Keeps the Kotlin libraries that ML Kit and AndroidX bring in on one version (avoids "Duplicate class" errors).
+    implementation(platform("org.jetbrains.kotlin:kotlin-bom:1.8.22"))
     implementation("androidx.webkit:webkit:1.11.0")
     implementation("androidx.core:core:1.13.1")
     // Free, on-device text reading for photos of handwritten lists (no internet, no account).

@@ -29,7 +29,21 @@ jobs:
           cp index.html app.js manifest.json icon-192.png icon-512.png app/src/main/assets/www/
 
       - name: Build
-        run: gradle --no-daemon assembleRelease
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle --no-daemon assembleRelease 2>&1 | tee build.log
+
+      - name: Save the build log if it failed
+        if: failure()
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git checkout --orphan build-log
+          git rm -rfq --cached .
+          git add -f build.log
+          git commit -qm "Build log for run ${{ github.run_number }}"
+          git push -f origin build-log
 
       - name: Name the file
         run: cp app/build/outputs/apk/release/app-release.apk Basement.apk
