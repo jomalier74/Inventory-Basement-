@@ -27,7 +27,7 @@ const idb = (() => {
   };
 })();
 
-const S = { zones: {}, bins: {} };      // records: {id, u (updated ms), del?, ...}
+const S = { zones: {}, bins: {}, plan: {} };      // records: {id, u (updated ms), del?, ...}
 let saveT = 0;
 const saveLocal = () => { clearTimeout(saveT); saveT = setTimeout(() => idb.put('kv', 'state', S).catch(() => toast('Could not save on this phone — storage may be full.')), 300); };
 const live = (col) => Object.values(S[col]).filter((r) => !r.del);
@@ -89,8 +89,8 @@ const Sync = {
     try { await fs.enablePersistence({ synchronizeTabs: true }); } catch {}
     await firebase.auth(fapp).signInAnonymously();
     this.cfg = cfg; this.ref = fs.collection('families').doc(cfg.k); this.on = true; lsSet(SYNC_KEY, cfg);
-    let first = { zones: true, bins: true };
-    for (const col of ['zones', 'bins']) {
+    let first = { zones: true, bins: true, plan: true };
+    for (const col of ['zones', 'bins', 'plan']) {
       this.ref.collection(col).onSnapshot({ includeMetadataChanges: false }, (snap) => {
         let changed = false;
         snap.docChanges().forEach((c) => {
@@ -206,14 +206,15 @@ const img = (pid, cls = 'thumb') => `<img class="${cls}" data-pid="${esc(pid)}" 
 /* ---------- routing (#home, #zone-ID, #bin-ID, #settings) ---------- */
 let st = { view: 'home', id: null, q: '' }, fresh = new Set();
 function route() {
-  const h = location.hash.slice(1), m = h.match(/^(zone|bin)-(.+)$/);
-  st.view = m ? m[1] : h === 'settings' || h === 'table' ? h : 'home'; st.id = m ? m[2] : null; fresh = new Set(); render(); scrollTo(0, 0);
+  const h = location.hash.slice(1), m = h.match(/^(zone|bin|map)-(.+)$/);
+  st.view = m ? m[1] : h === 'settings' || h === 'table' || h === 'map' ? h : 'home'; st.id = m ? m[2] : null; fresh = new Set(); render(); scrollTo(0, 0);
 }
 const go = (h) => { if (location.hash === '#' + h) route(); else location.hash = h; };
 window.addEventListener('hashchange', route);
 window.__back = () => {
   if (!$('#viewer').hidden) { $('#viewer').hidden = true; return 'closed'; }
   if (!$('#dlg').hidden) { $('#dlgNo').click(); return 'closed'; }
+  if (!$('#sheet').hidden) { closeSheet(); return 'closed'; }
   if (st.view !== 'home') { if (history.length > 1) history.back(); else go('home'); return 'back'; }
   if (st.q) { st.q = ''; $('#q').value = ''; render(); return 'cleared'; }
   return 'exit';
@@ -227,12 +228,12 @@ function stats() {
 function render() {
   const home = st.view === 'home';
   $('#hero').hidden = !home; $('#top').hidden = home;
-  if (home) renderHome(); else if (st.view === 'zone') renderZone(); else if (st.view === 'bin') renderBin(); else if (st.view === 'table') renderTable(); else renderSettings();
+  if (home) renderHome(); else if (st.view === 'zone') renderZone(); else if (st.view === 'bin') renderBin(); else if (st.view === 'table') renderTable(); else if (st.view === 'map') renderMap(); else renderSettings();
   hydrate();
 }
 function refresh() {
   if (st.view === 'home') { renderHome(); hydrate(); }
-  else if (st.view === 'zone') zoneParts(); else if (st.view === 'bin') binParts(false); else if (st.view === 'table') tableRows(); else stats();
+  else if (st.view === 'zone') zoneParts(); else if (st.view === 'bin') binParts(false); else if (st.view === 'table') tableRows(); else if (st.view === 'map') mapParts(); else stats();
 }
 
 /* ---------- home + search ---------- */
@@ -240,7 +241,7 @@ function binCard(b, toks = [], hits = '') {
   const t = binThumb(b);
   return `<button class="card" data-go="bin-${esc(b.id)}">${t ? img(t) : `<span class="badge">${esc(b.code)}</span>`}
   <span><h3>${t ? `<span class="badge sm">${hl(b.code, toks)}</span> ` : ''}${hl(b.name || 'Untitled tote', toks)}</h3>
-  <p>${hl(zname(b.zoneId), toks)} · ${plural(nItems(b), 'item')}</p>${hits ? `<p class="hits">${hits}</p>` : ''}</span></button>`;
+  <p>${hl(whereText(b, false), toks)} · ${plural(nItems(b), 'item')}</p>${hits ? `<p class="hits">${hits}</p>` : ''}</span></button>`;
 }
 function zoneCard(z) {
   const bs = binsIn(z.id), n = bs.reduce((s, b) => s + nItems(b), 0), t = (z.photos || [])[0];
@@ -251,6 +252,8 @@ function renderHome() {
   stats();
   $('#bar').innerHTML = `<button class="sec" data-act="addZone">+ Section</button><button class="pri" data-act="addBin">+ Tote</button>`;
   const q = st.q.trim().toLowerCase();
+  $('.bpbtn').hidden = !!q; $('.hbtns').hidden = !!q;
+  if (!q) $('#bp').innerHTML = blueprintRack();
   if (q) {
     const toks = q.split(/\s+/).filter(Boolean), res = [];
     for (const b of live('bins')) {
@@ -263,7 +266,7 @@ function renderHome() {
     res.sort((a, b) => b.score - a.score);
     const zr = live('zones').filter((z) => toks.every((t) => [z.name, z.desc, z.letter].join(' ').toLowerCase().includes(t)));
     app.innerHTML = `<h2 class="h2">Results <small>${plural(res.length, 'tote')}</small></h2>
-    ${res.length ? `<div class="grid">${res.map((r) => binCard(r.b, toks, r.hit.slice(0, 6).map((i) => hl(i.n, toks) + (i.q ? ` ×${esc(i.q)}` : '')).join(', ') + (r.hit.length > 6 ? ` +${r.hit.length - 6} more` : ''))).join('')}</div>`
+    ${res.length ? `<div class="grid">${res.map((r) => `<div class="cw">` + binCard(r.b, toks, r.hit.slice(0, 6).map((i) => hl(i.n, toks) + (i.q ? ` ×${esc(i.q)}` : '')).join(', ') + (r.hit.length > 6 ? ` +${r.hit.length - 6} more` : '')) + `<button class="mapb" data-go="map-${esc(r.b.id)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>${esc(whereText(r.b))} — show on map</button></div>`).join('')}</div>`
       : `<div class="empty"><b>Nothing found for “${esc(st.q.trim())}”</b>Try a shorter word, like “light” instead of “Christmas lights”.</div>`}
     ${zr.length ? `<h2 class="h2">Sections</h2><div class="grid">${zr.map(zoneCard).join('')}</div>` : ''}`;
     return;
@@ -293,6 +296,10 @@ function renderZone() {
   app.innerHTML = `<div class="idhead"><span class="badge">${esc(z.letter)}</span><label class="f" style="margin:0;flex:1"><span>Section name</span><input id="zname" value="${esc(z.name)}" placeholder="e.g. Shelf A — north wall"></label></div>
   <label class="f"><span>Where is it / notes</span><input id="zdesc" value="${esc(z.desc)}" placeholder="e.g. Left of the stairs, 5 shelves"></label>
   <div class="pg"><h3>Section photos <small id="zpc"></small></h3><div id="zph"></div></div>
+  <div class="pg"><h3>Rack <small>tap + to put a tote in a spot</small></h3>
+    <div class="two"><label class="f"><span>Shelves (top to bottom)</span><input id="zlevels" type="number" min="1" max="12" inputmode="numeric" value="${levelsOf(z)}"></label><label class="f"><span>Totes per shelf</span><input id="zslots" type="number" min="1" max="8" inputmode="numeric" value="${slotsOf(z)}"></label></div>
+    <div class="row" style="margin-bottom:10px"><button class="ghost" data-act="moveMode" id="zmove">Move totes</button><button class="sec" data-go="map-${esc(z.id)}">Show on map</button></div>
+    <div id="zrack"></div></div>
   <h2 class="h2">Totes here <small id="zcount"></small></h2><div class="tl" id="ztotes"></div>
   <p style="margin-top:28px"><button class="danger" data-act="delZone">Delete this section</button></p>`;
   zoneParts();
@@ -303,6 +310,7 @@ function zoneParts() {
   $('#zcount').textContent = bs.length; $('#zpc').textContent = (z.photos || []).length;
   $('#ztotes').innerHTML = bs.map((b) => binCard(b)).join('') || '<div class="empty">No totes in this section yet.</div>';
   $('#zph').innerHTML = photoStrip(z.photos, 'zone');
+  $('#zrack').innerHTML = rackHTML(z, null); const mv = $('#zmove'); if (mv) { mv.textContent = MAP.move ? 'Done moving' : 'Move totes'; mv.className = MAP.move ? 'pri' : 'ghost'; }
   for (const [k, f] of [['zname', 'name'], ['zdesc', 'desc']]) { const e = $('#' + k); if (e && document.activeElement !== e && e.value !== (z[f] || '')) e.value = z[f] || ''; }
   hydrate(app);
 }
@@ -315,6 +323,9 @@ function renderBin() {
     ? '<p class="note">Reads printed and neat handwriting on the phone for free. For messy handwriting and the “inside photos” button, add a Claude API key in Settings.</p>'
     : '<p class="note">To read handwriting, add a Claude API key in Settings — or install the Android app, which reads neat writing for free.</p>';
   app.innerHTML = `<div class="idhead"><input class="code" id="bcode" value="${esc(b.code)}" aria-label="Tote number"><label class="f" style="margin:0;flex:1"><span>Tote name</span><input id="bname" value="${esc(b.name)}" placeholder="e.g. Christmas decorations"></label></div>
+  <div class="pg where"><h3>Where it is</h3><p class="wherebig" id="bwhere"></p>
+    <div class="two"><label class="f"><span>Shelf</span><select id="blevel"></select></label><label class="f"><span>Spot</span><select id="bslot"></select></label></div>
+    <button class="sec" style="width:100%" data-go="map-${esc(b.id)}">Show on map</button></div>
   <label class="f"><span>Section</span><select id="bzone"><option value="">Not on a section</option>${sortZ().map((z) => `<option value="${esc(z.id)}">${esc(z.letter)} — ${esc(z.name || 'Section ' + z.letter)}</option>`).join('')}</select></label>
   <div class="pg"><h3>Handwritten list <small id="cnote"></small></h3><div id="pnote"></div>
     <button class="ai pri" data-act="readNote" ${hasClaude() || hasPhoneReader() ? '' : 'disabled'}>Read my list → fill in items</button>${readHint}</div>
@@ -339,6 +350,10 @@ function binParts(force) {
   for (const k of ['in', 'note', 'out']) { $('#p' + k).innerHTML = photoStrip(ph[k], k); $('#c' + k).textContent = (ph[k] || []).length; }
   for (const [k, f] of [['bcode', 'code'], ['bname', 'name'], ['bnotes', 'notes']]) { const e = $('#' + k); if (e && document.activeElement !== e && e.value !== (b[f] || '')) e.value = b[f] || ''; }
   const sel = $('#bzone'); if (sel && document.activeElement !== sel) sel.value = Z(b.zoneId) ? b.zoneId : '';
+  const z = Z(b.zoneId), bl = $('#blevel'), bs = $('#bslot');
+  $('#bwhere').textContent = whereText(b);
+  if (bl && document.activeElement !== bl) { bl.innerHTML = z ? `<option value="0">Not on a shelf</option>` + Array.from({ length: levelsOf(z) }, (_, i) => `<option value="${i + 1}">${esc(levelName(z, i + 1).replace(/^\w/, (c) => c.toUpperCase()))}</option>`).join('') : '<option value="0">Pick a section first</option>'; bl.value = placed(b, z) ? b.level : 0; bl.disabled = !z; }
+  if (bs && document.activeElement !== bs) { bs.innerHTML = z ? Array.from({ length: slotsOf(z) }, (_, i) => `<option value="${i + 1}">${esc(spotName(z, i + 1) || 'Only spot').replace(/^\w/, (c) => c.toUpperCase())}</option>`).join('') : '<option>—</option>'; bs.value = placed(b, z) ? b.slot : 1; bs.disabled = !z || !placed(b, z); }
   $('#topTitle').textContent = 'Tote ' + (b.code || '');
   hydrate(app);
 }
@@ -415,6 +430,7 @@ document.addEventListener('click', async (e) => {
   const t = e.target.closest('button,[data-photo]'); if (!t) return;
   if (t.dataset.go) return go(t.dataset.go);
   if (t.dataset.photo) return openViewer(t.dataset.photo, t.dataset.kind, t.src);
+  if (await mapClick(t, e)) return;
   const row = t.closest('.item');
   if (row && t.classList.contains('x')) { const b = B(st.id), items = [...(b.items || [])]; items.splice(+row.dataset.i, 1); put('bins', b.id, { items }, 0); return binParts(true); }
   switch (t.dataset.act) {
@@ -454,13 +470,20 @@ document.addEventListener('input', (e) => {
   const map = { zname: ['zones', 'name'], zdesc: ['zones', 'desc'], bname: ['bins', 'name'], bcode: ['bins', 'code'], bnotes: ['bins', 'notes'] };
   if (map[t.id]) { const [c, f] = map[t.id]; put(c, id, { [f]: t.value }); if (t.id === 'bcode') $('#topTitle').textContent = 'Tote ' + t.value; return; }
   if (t.id === 'tq') { TB.q = t.value; return tableRows(); }
+  if (mapInput(t)) return;
+  if (t.id === 'zlevels' || t.id === 'zslots') { const v = parseInt(t.value); if (v >= 1) { put('zones', id, { [t.id === 'zlevels' ? 'levels' : 'slots']: Math.min(t.id === 'zlevels' ? 12 : 8, v) }, 300); const z = Z(id); $('#zrack').innerHTML = rackHTML(z, null); } return; }
   if (t.id === 'aikey') { AI.key = t.value.trim(); lsSet(AI_KEY, AI); return; }
   const row = t.closest('.item');
   if (row) { const b = B(id), items = (b.items || []).map((x) => ({ ...x })), i = +row.dataset.i; if (!items[i]) return; if (t.classList.contains('in')) items[i].n = t.value; else items[i].q = t.value; put('bins', id, { items }); }
 });
 document.addEventListener('change', async (e) => {
   const t = e.target;
-  if (t.id === 'bzone') { put('bins', st.id, { zoneId: t.value }, 0); return; }
+  if (t.id === 'bzone') { put('bins', st.id, { zoneId: t.value, level: 0, slot: 0 }, 0); binParts(false); return; }
+  if (t.id === 'blevel' || t.id === 'bslot') {
+    const b = B(st.id), l = +$('#blevel').value, k = l ? +$('#bslot').value || 1 : 0;
+    if (l) placeBin(b.id, b.zoneId, l, k); else put('bins', b.id, { level: 0, slot: 0 }, 0);
+    binParts(false); return;
+  }
   if (t.id === 'aimodel') { AI.model = t.value; lsSet(AI_KEY, AI); return; }
   if (t.dataset.scan !== undefined && t.files?.length) {
     const files = [...t.files]; t.value = '';
@@ -541,14 +564,14 @@ function inventorySheets() {
   const zl = (b) => Z(b.zoneId)?.letter || '', zn = (b) => (Z(b.zoneId) ? zname(b.zoneId) : '');
   const items = [['Section', 'Section name', 'Tote #', 'Tote name', 'Item', 'Qty', 'Section ID', 'Tote ID']];
   for (const b of allBins) for (const it of b.items || []) items.push([zl(b), zn(b), b.code || '', b.name || '', it.n || '', qnum(it.q), Z(b.zoneId) ? b.zoneId : '', b.id]);
-  const totes = [['Tote #', 'Tote name', 'Section', 'Section name', 'Items', 'Photos', 'Notes', 'Section ID', 'Tote ID']];
-  for (const b of allBins) totes.push([b.code || '', b.name || '', zl(b), zn(b), nItems(b), Object.values(b.photos || {}).flat().length, b.notes || '', Z(b.zoneId) ? b.zoneId : '', b.id]);
-  const secs = [['Section', 'Section name', 'Where / notes', 'Totes', 'Items', 'Section ID']];
-  for (const z of zs) { const bs = binsIn(z.id); secs.push([z.letter, z.name || '', z.desc || '', bs.length, bs.reduce((s, b) => s + nItems(b), 0), z.id]); }
+  const totes = [['Tote #', 'Tote name', 'Section', 'Section name', 'Shelf # (1 = top)', 'Spot # (1 = left)', 'Where', 'Items', 'Photos', 'Notes', 'Section ID', 'Tote ID']];
+  for (const b of allBins) { const pz = placed(b, Z(b.zoneId)); totes.push([b.code || '', b.name || '', zl(b), zn(b), pz ? b.level : '', pz ? b.slot : '', whereText(b), nItems(b), Object.values(b.photos || {}).flat().length, b.notes || '', Z(b.zoneId) ? b.zoneId : '', b.id]); }
+  const secs = [['Section', 'Section name', 'Where / notes', 'Shelves', 'Totes per shelf', 'Totes', 'Items', 'Section ID']];
+  for (const z of zs) { const bs = binsIn(z.id); secs.push([z.letter, z.name || '', z.desc || '', levelsOf(z), slotsOf(z), bs.length, bs.reduce((s, b) => s + nItems(b), 0), z.id]); }
   return [
     { name: 'Items', rows: items, widths: [9, 22, 9, 24, 32, 7, 14, 14] },
-    { name: 'Totes', rows: totes, widths: [9, 24, 9, 22, 8, 8, 36, 14, 14] },
-    { name: 'Sections', rows: secs, widths: [9, 24, 30, 8, 8, 14] },
+    { name: 'Totes', rows: totes, widths: [9, 24, 9, 22, 10, 10, 40, 8, 8, 36, 14, 14] },
+    { name: 'Sections', rows: secs, widths: [9, 24, 30, 9, 13, 8, 8, 14] },
   ];
 }
 function blobToB64(blob) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); }); }
@@ -654,7 +677,7 @@ async function importFile(file) {
       put('zones', zid, { letter: letter || nextLetter(), name: name || '', desc: pick(o, 'where / notes', 'where', 'notes'), photos: [], created: Date.now(), del: false }, 0); nz++;
       return zid;
     };
-    for (const o of secRows) { const zid = findZone(o); const d = pick(o, 'where / notes', 'where'); if (zid && d && !S.zones[zid].desc) put('zones', zid, { desc: d }, 0); }
+    for (const o of secRows) { const zid = findZone(o); if (!zid) continue; const d = pick(o, 'where / notes'), f = {}; if (d && !S.zones[zid].desc) f.desc = d; const lv = parseInt(pick(o, 'shelves')), sl = parseInt(pick(o, 'totes per shelf')); if (lv > 0) f.levels = Math.min(12, lv); if (sl > 0) f.slots = Math.min(8, sl); if (Object.keys(f).length) put('zones', zid, f, 0); }
     const findTote = (o) => {
       const id = pick(o, 'tote id'), code = pick(o, 'tote #', 'tote', 'tote number', 'bin', 'box'), name = pick(o, 'tote name', 'bin name', 'box name');
       if (!code && !name && !id) return '';
@@ -665,6 +688,7 @@ async function importFile(file) {
       put('bins', bid, { code: code || nextCode(zid), name: name || '', zoneId: zid, items: [], notes: '', photos: { in: [], note: [], out: [] }, created: Date.now(), del: false }, 0); nb++;
       return bid;
     };
+    for (const o of toteRows) { const bid0 = findTote(o), lv = parseInt(pick(o, 'shelf # (1 = top)', 'shelf #', 'shelf level')), sp = parseInt(pick(o, 'spot # (1 = left)', 'spot #', 'spot')); if (bid0 && lv > 0 && !(S.bins[bid0].level > 0)) put('bins', bid0, { level: lv, slot: sp > 0 ? sp : 1 }, 0); }
     for (const o of toteRows) { const bid = findTote(o); const n = pick(o, 'notes'); if (bid && n && !String(S.bins[bid].notes || '').includes(n)) put('bins', bid, { notes: [S.bins[bid].notes, n].filter(Boolean).join('\n') }, 0); }
     const add = {};
     for (const o of itemRows) {
@@ -713,9 +737,230 @@ function tableRows() {
     || '<tr><td colspan="4"><small>No rows.</small></td></tr>';
 }
 
+/* ---------- Basement map: floor plan (blueprint) + racks ---------- */
+const U = 10; // svg units per foot
+const MAP = { zid: null, arrange: false, sel: null, move: false, picked: null, slot: null, drag: null };
+const plan = () => ({ w: 40, h: 30, features: [], ...(S.plan.main && !S.plan.main.del ? S.plan.main : {}) });
+const FEAT = { stairs: ['Stairs', 4, 9], door: ['Door', 3, 0.6], furnace: ['Furnace', 3, 3], heater: ['Water heater', 2, 2], window: ['Window', 3, 0.6], other: ['Other', 3, 3] };
+const ord = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 > 10 && n % 100 < 14) ? 0 : n % 10] || 'th');
+const levelsOf = (z) => Math.max(1, Math.min(12, +z?.levels || 4)), slotsOf = (z) => Math.max(1, Math.min(8, +z?.slots || 2));
+function levelName(z, l) { const n = levelsOf(z); if (n === 1) return 'the shelf'; if (l === 1) return 'top shelf'; if (l === n) return 'bottom shelf'; return `${ord(l)} shelf from top`; }
+function spotName(z, s) { const n = slotsOf(z); if (n === 1) return ''; if (n === 2) return s === 1 ? 'left' : 'right'; if (n === 3) return ['left', 'middle', 'right'][s - 1]; return `${ord(s)} from left`; }
+const placed = (b, z) => z && b.level >= 1 && b.level <= levelsOf(z) && b.slot >= 1 && b.slot <= slotsOf(z);
+function whereText(b, long = true) {
+  const z = Z(b.zoneId); if (!z) return 'Not on a section';
+  let t = long ? `Section ${z.letter}${z.name ? ' — ' + z.name : ''}` : `Section ${z.letter}`;
+  if (placed(b, z)) { const sp = spotName(z, b.slot); t += ` · ${levelName(z, b.level)}${sp ? ', ' + sp : ''}`; }
+  return t;
+}
+function zoneBox(z, i) { // floor-plan rectangle in feet; unplaced ones line up along the top wall
+  if (z.px != null) return { x: +z.px, y: +z.py, w: +z.pw || 3, h: +z.ph || 1.5 };
+  return { x: 1 + (i % 7) * 5, y: 1 + Math.floor(i / 7) * 4, w: 3, h: 1.5 };
+}
+
+/* blueprint drawing of a rack for the home page (uses section A's real totes when there are some) */
+function blueprintRack() {
+  const z = sortZ()[0], L = z ? Math.min(levelsOf(z), 5) : 4, N = z ? Math.min(slotsOf(z), 3) : 2;
+  const at = {}; if (z) for (const b of binsIn(z.id)) if (placed(b, z) && b.level <= L && b.slot <= N) at[b.level + '-' + b.slot] = b;
+  const W = 300, H = 230, x0 = 70, x1 = 230, top = 30, bot = 200, lh = (bot - top) / L, sw = (x1 - x0 - 8) / N;
+  let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Blueprint of a storage rack with totes">
+  <defs><pattern id="bpg" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M10 0H0V10" fill="none" stroke="#5f8fd0" stroke-width=".5" opacity=".55"/></pattern></defs>
+  <rect width="${W}" height="${H}" fill="#1b4f8f"/><rect width="${W}" height="${H}" fill="url(#bpg)"/>
+  <g stroke="#eaf2ff" fill="none" stroke-width="2"><line x1="${x0}" y1="${top - 8}" x2="${x0}" y2="${bot + 12}"/><line x1="${x1}" y1="${top - 8}" x2="${x1}" y2="${bot + 12}"/></g>`;
+  for (let l = 1; l <= L; l++) {
+    const yb = top + l * lh; // shelf board under this level
+    s += `<rect x="${x0 - 4}" y="${yb - 3}" width="${x1 - x0 + 8}" height="6" fill="#f5c518" stroke="#eaf2ff" stroke-width="1"/>`;
+    for (let k = 1; k <= N; k++) {
+      const b = at[l + '-' + k], bx = x0 + 4 + (k - 1) * sw + 3, bw = sw - 6, bh = lh - 12, by = yb - 3 - bh;
+      if (z && !b) { s += `<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" fill="none" stroke="#9fc0ec" stroke-dasharray="4 3"/>`; continue; }
+      s += `<path d="M${bx + 3} ${by + 7}h${bw - 6}l-3 ${bh - 7}h${-(bw - 12)}z" fill="#151514" stroke="#eaf2ff" stroke-width=".8"/>
+      <rect x="${bx}" y="${by}" width="${bw}" height="8" rx="2" fill="#f5c518" stroke="#eaf2ff" stroke-width=".8"/>
+      <rect x="${bx + bw / 2 - 12}" y="${by + bh / 2 - 2}" width="24" height="10" rx="1.5" fill="none" stroke="#f5c518" stroke-width=".8"/>`;
+      if (b) s += `<text x="${bx + bw / 2}" y="${by + bh / 2 + 6}" text-anchor="middle" font-family="Archivo,Inter,sans-serif" font-weight="800" font-size="8" fill="#f5c518">${esc(b.code)}</text>`;
+    }
+    s += `<text x="${x1 + 12}" y="${yb - lh / 2 + 3}" font-family="Inter,sans-serif" font-size="9" fill="#cfe0fa">${l === 1 ? 'TOP' : l === L ? 'BOTTOM' : 'SHELF ' + l}</text>`;
+  }
+  s += `<g stroke="#cfe0fa" stroke-width=".8" fill="#cfe0fa" font-family="Inter,sans-serif" font-size="9">
+    <line x1="${x0}" y1="${bot + 22}" x2="${x1}" y2="${bot + 22}"/><path d="M${x0} ${bot + 22}l6 -3v6zM${x1} ${bot + 22}l-6 -3v6z" stroke="none"/>
+    <text x="${(x0 + x1) / 2}" y="${bot + 18}" text-anchor="middle" stroke="none">${z ? 'SECTION ' + esc(z.letter) : 'RACK'} · ${N} ${N === 1 ? 'TOTE' : 'TOTES'} WIDE</text>
+    <line x1="${x0 - 22}" y1="${top}" x2="${x0 - 22}" y2="${bot}"/><path d="M${x0 - 22} ${top}l-3 6h6zM${x0 - 22} ${bot}l-3 -6h6z" stroke="none"/>
+    <text transform="translate(${x0 - 28} ${(top + bot) / 2}) rotate(-90)" text-anchor="middle" stroke="none">${L} SHELVES</text></g>
+  <text x="12" y="18" font-family="Archivo,Inter,sans-serif" font-weight="800" font-size="11" fill="#eaf2ff" letter-spacing=".5">BASEMENT MAP</text></svg>`;
+  return s;
+}
+
+/* floor plan */
+function planSVG(hotZone) {
+  const p = plan(), W = p.w * U, H = p.h * U, zs = sortZ();
+  let s = `<svg id="plansvg" viewBox="-6 -6 ${W + 12} ${H + 12}" xmlns="http://www.w3.org/2000/svg">
+  <defs><pattern id="g1" width="${U}" height="${U}" patternUnits="userSpaceOnUse"><path d="M${U} 0H0V${U}" fill="none" stroke="#5f8fd0" stroke-width=".4" opacity=".6"/></pattern>
+  <pattern id="g5" width="${U * 5}" height="${U * 5}" patternUnits="userSpaceOnUse"><path d="M${U * 5} 0H0V${U * 5}" fill="none" stroke="#8fb3e6" stroke-width=".9" opacity=".7"/></pattern></defs>
+  <rect x="-6" y="-6" width="${W + 12}" height="${H + 12}" fill="#1b4f8f"/><rect width="${W}" height="${H}" fill="url(#g1)"/><rect width="${W}" height="${H}" fill="url(#g5)"/>
+  <rect width="${W}" height="${H}" fill="none" stroke="#eaf2ff" stroke-width="4"/>`;
+  for (const f of p.features || []) {
+    const sel = MAP.sel === 'f:' + f.id ? ' picked' : '', fs = Math.max(6, Math.min(14, Math.min(f.w, f.h) * U * 0.45));
+    s += `<g class="f${sel}" data-el="f:${esc(f.id)}"><rect x="${f.x * U}" y="${f.y * U}" width="${f.w * U}" height="${f.h * U}" rx="2"/>`
+      + (f.kind === 'stairs' ? Array.from({ length: Math.floor((f.h > f.w ? f.h : f.w)) }, (_, i) => f.h > f.w ? `<line x1="${f.x * U}" x2="${(f.x + f.w) * U}" y1="${(f.y + i + 1) * U}" y2="${(f.y + i + 1) * U}"/>` : `<line y1="${f.y * U}" y2="${(f.y + f.h) * U}" x1="${(f.x + i + 1) * U}" x2="${(f.x + i + 1) * U}"/>`).join('') : '')
+      + `<text x="${(f.x + f.w / 2) * U}" y="${(f.y + f.h / 2) * U + fs / 3}" font-size="${fs}" text-anchor="middle">${esc(f.label)}</text></g>`;
+  }
+  zs.forEach((z, i) => {
+    const b = zoneBox(z, i), cls = ['z', MAP.zid === z.id ? 'sel' : '', hotZone === z.id ? 'hot' : '', MAP.sel === 'z:' + z.id ? 'picked' : ''].join(' ');
+    const fs = Math.max(8, Math.min(26, Math.min(b.w, b.h) * U * 0.62));
+    const cx = (b.x + b.w / 2) * U, py = b.y * U > 30 ? b.y * U - 16 : (b.y + b.h) * U + 16;
+    s += `<g class="${cls}" data-el="z:${esc(z.id)}"><rect x="${b.x * U}" y="${b.y * U}" width="${b.w * U}" height="${b.h * U}" rx="2"/>
+      ${Math.min(b.w, b.h) >= 3 ? `<text x="${cx}" y="${(b.y + b.h / 2) * U + fs / 3}" font-size="${fs}" text-anchor="middle">${esc(z.letter)}</text>` : ''}
+      <circle class="pin" cx="${cx}" cy="${py}" r="13"/><text class="pint" x="${cx}" y="${py + 5.5}" font-size="15" text-anchor="middle">${esc(z.letter)}</text></g>`;
+  });
+  s += `<text x="${W - 4}" y="${H - 6}" text-anchor="end" font-size="9" fill="#cfe0fa">${p.w} ft × ${p.h} ft · grid 1 ft</text></svg>`;
+  return s;
+}
+function rackHTML(z, hotBin) {
+  const L = levelsOf(z), N = slotsOf(z), at = {}, loose = [];
+  for (const b of binsIn(z.id)) { const k = b.level + '-' + b.slot; if (placed(b, z) && !at[k]) at[k] = b; else loose.push(b); }
+  let h = `<div class="rack">`;
+  for (let l = 1; l <= L; l++) {
+    h += `<div class="lvl"><span class="lvlname">${esc(levelName(z, l).replace(/^\w/, (c) => c.toUpperCase()))}</span><div class="slots" style="grid-template-columns:repeat(${N},minmax(0,1fr))">`;
+    for (let k = 1; k <= N; k++) {
+      const b = at[l + '-' + k];
+      h += b ? `<button class="tote${b.id === hotBin ? ' hot' : ''}${MAP.picked === b.id ? ' picked' : ''}" data-slot="${z.id}|${l}|${k}" data-bin="${esc(b.id)}"><span class="lid"></span><b>${esc(b.code)}</b><small>${esc(b.name || '')}</small></button>`
+        : `<button class="slot empty" data-slot="${z.id}|${l}|${k}" aria-label="Empty spot: ${esc(levelName(z, l))} ${esc(spotName(z, k))}">+</button>`;
+    }
+    h += `</div></div>`;
+  }
+  h += `</div>`;
+  if (loose.length) h += `<p class="note">Not on a shelf yet (tap <b>Move totes</b>, tap one, then tap a spot):</p><div class="row">${loose.map((b) => `<button class="chip${MAP.picked === b.id ? ' picked' : ''}${b.id === hotBin ? ' hotc' : ''}" data-loose="${esc(b.id)}">${esc(b.code)} ${esc(b.name || '')}</button>`).join('')}</div>`;
+  return h;
+}
+function renderMap() {
+  $('#topTitle').textContent = 'Basement map'; $('#bar').innerHTML = '';
+  let hotBin = null, hotZone = null;
+  if (st.id && B(st.id)) { hotBin = st.id; hotZone = Z(B(st.id).zoneId) ? B(st.id).zoneId : null; }
+  else if (st.id && Z(st.id)) hotZone = st.id;
+  if (hotZone) MAP.zid = hotZone;
+  if (!Z(MAP.zid)) MAP.zid = sortZ()[0]?.id || null;
+  const hb = hotBin && B(hotBin);
+  app.innerHTML = `${hb ? `<div class="banner"><b>${esc(hb.code)}</b> ${esc(hb.name || '')} is here: <b>${esc(whereText(hb))}</b></div>` : ''}
+  <div class="plan${MAP.arrange ? ' arr' : ''}" id="planbox">${planSVG(hotZone)}</div>
+  <div class="row" style="margin-top:10px"><button class="${MAP.arrange ? 'pri' : 'sec'}" data-act="arrange">${MAP.arrange ? 'Done arranging' : 'Arrange the floor plan'}</button></div>
+  <div id="arrpanel"></div>
+  <div id="rackbox"></div>`;
+  mapParts(hotBin);
+}
+function mapParts(hotBin = (st.id && B(st.id) ? st.id : null)) {
+  const pb = $('#planbox'); if (!pb) return;
+  const hotZone = hotBin ? B(hotBin)?.zoneId : (Z(st.id) ? st.id : null);
+  if (!MAP.drag) pb.innerHTML = planSVG(hotZone);
+  pb.className = 'plan' + (MAP.arrange ? ' arr' : '');
+  $('#arrpanel').innerHTML = MAP.arrange ? arrangePanel() : '<p class="note">Tap a shelf unit to see its totes. Use <b>Arrange</b> to drag shelves to where they really are and add the stairs, furnace and doors.</p>';
+  const z = Z(MAP.zid);
+  $('#rackbox').innerHTML = z ? `<h2 class="h2">Section ${esc(z.letter)} <small>${esc(z.name || '')}</small></h2>
+    <div class="row" style="margin-bottom:10px"><button class="${MAP.move ? 'pri' : 'ghost'}" data-act="moveMode">${MAP.move ? 'Done moving' : 'Move totes'}</button><button class="ghost" data-go="zone-${esc(z.id)}">Open section</button></div>
+    ${MAP.move ? '<p class="note">Tap a tote, then tap the spot where it goes. Tapping a full spot swaps the two.</p>' : ''}
+    ${rackHTML(z, hotBin)}` : '<div class="empty"><b>No sections yet</b>Add a section from the home screen and it shows up here.</div>';
+}
+function arrangePanel() {
+  const p = plan(); let h = '<div class="pg">';
+  const [kind, id] = (MAP.sel || '').split(':');
+  if (kind === 'z' && Z(id)) {
+    const z = Z(id), b = zoneBox(z, sortZ().indexOf(z));
+    h += `<h3>Section ${esc(z.letter)}</h3><div class="two"><label class="f"><span>Width (ft)</span><input id="ew" inputmode="decimal" value="${b.w}"></label><label class="f"><span>Depth (ft)</span><input id="eh" inputmode="decimal" value="${b.h}"></label></div><button class="ghost" data-act="rot">Turn 90°</button>`;
+  } else if (kind === 'f') {
+    const f = (p.features || []).find((x) => x.id === id);
+    if (f) h += `<h3>${esc(f.label)}</h3><label class="f"><span>Label</span><input id="el" value="${esc(f.label)}"></label><div class="two"><label class="f"><span>Width (ft)</span><input id="ew" inputmode="decimal" value="${f.w}"></label><label class="f"><span>Depth (ft)</span><input id="eh" inputmode="decimal" value="${f.h}"></label></div><div class="row"><button class="ghost" data-act="rot">Turn 90°</button><button class="danger" data-act="delFeat">Remove</button></div>`;
+  } else h += '<p class="note" style="margin-top:0">Drag a shelf or landmark to move it. Tap one to change its size.</p>';
+  h += `<h3 style="margin-top:14px">Add to the plan</h3><div class="row" style="margin-top:8px">${Object.entries(FEAT).map(([k, v]) => `<button class="chip" data-feat="${k}">+ ${v[0]}</button>`).join('')}</div>
+  <h3 style="margin-top:14px">Basement size</h3><div class="two"><label class="f"><span>Width (ft)</span><input id="pw" inputmode="decimal" value="${p.w}"></label><label class="f"><span>Length (ft)</span><input id="ph" inputmode="decimal" value="${p.h}"></label></div></div>`;
+  return h;
+}
+const fnum = (v, min, max) => Math.max(min, Math.min(max, Math.round((parseFloat(v) || 0) * 2) / 2));
+function setFeatures(fn) { const p = plan(); put('plan', 'main', { w: p.w, h: p.h, features: fn([...(p.features || []).map((f) => ({ ...f }))]) }, 300); }
+function svgPt(e) { const svg = $('#plansvg'), m = svg.getScreenCTM().inverse(), q = new DOMPoint(e.clientX, e.clientY).matrixTransform(m); return { x: q.x / U, y: q.y / U }; }
+function elBox(el) {
+  const [k, id] = el.split(':');
+  if (k === 'z') { const z = Z(id); return z ? zoneBox(z, sortZ().indexOf(z)) : null; }
+  const f = (plan().features || []).find((x) => x.id === id); return f ? { x: f.x, y: f.y, w: f.w, h: f.h } : null;
+}
+function saveBox(el, box) {
+  const [k, id] = el.split(':');
+  if (k === 'z') put('zones', id, { px: box.x, py: box.y, pw: box.w, ph: box.h }, 300);
+  else setFeatures((fs) => fs.map((f) => (f.id === id ? { ...f, ...box } : f)));
+}
+document.addEventListener('pointerdown', (e) => {
+  const svg = e.target.closest('#plansvg'); if (!svg) return;
+  const g = e.target.closest('[data-el]');
+  if (!MAP.arrange) { if (g && g.dataset.el.startsWith('z:')) { MAP.zid = g.dataset.el.slice(2); if (st.id) { history.replaceState(null, '', '#map'); st.id = null; renderMap(); } else mapParts(null); } return; }
+  if (!g) { MAP.sel = null; mapParts(); return; }
+  e.preventDefault(); MAP.sel = g.dataset.el;
+  const b = elBox(MAP.sel), p0 = svgPt(e); if (!b) return;
+  MAP.drag = { el: MAP.sel, g, dx: p0.x - b.x, dy: p0.y - b.y, box: { ...b }, ox: b.x, oy: b.y };
+  try { svg.setPointerCapture(e.pointerId); } catch {}
+});
+document.addEventListener('pointermove', (e) => {
+  const d = MAP.drag; if (!d) return;
+  const p = plan(), q = svgPt(e);
+  d.box.x = fnum(q.x - d.dx, 0, Math.max(0, p.w - d.box.w)); d.box.y = fnum(q.y - d.dy, 0, Math.max(0, p.h - d.box.h));
+  d.g.setAttribute('transform', `translate(${(d.box.x - d.ox) * U} ${(d.box.y - d.oy) * U})`);
+});
+document.addEventListener('pointerup', () => {
+  const d = MAP.drag; if (!d) return; MAP.drag = null;
+  if (d.box.x !== d.ox || d.box.y !== d.oy || S.zones[d.el.slice(2)]?.px == null) saveBox(d.el, d.box);
+  if (d.el.startsWith('z:')) MAP.zid = d.el.slice(2);
+  mapParts();
+});
+function placeBin(bid, zid, l, k) {
+  const b = B(bid), z = Z(zid); if (!b || !z) return;
+  const other = binsIn(zid).find((x) => x.id !== bid && x.level === l && x.slot === k);
+  if (other) { if (b.zoneId === zid && placed(b, z)) put('bins', other.id, { level: b.level, slot: b.slot }, 0); else put('bins', other.id, { level: 0, slot: 0 }, 0); }
+  put('bins', bid, { zoneId: zid, level: l, slot: k }, 0);
+  toast(`${b.code} → ${whereText(B(bid), false)}`);
+}
+function openSheet(html) { $('#sheetBody').innerHTML = html; $('#sheet').hidden = false; }
+function closeSheet() { $('#sheet').hidden = true; MAP.slot = null; }
+function slotClick(t) {
+  const [zid, l, k] = t.dataset.slot.split('|'), L = +l, K = +k, bid = t.dataset.bin;
+  if (MAP.move) {
+    if (bid && !MAP.picked) { MAP.picked = bid; return mapOrZoneParts(); }
+    if (MAP.picked) { if (MAP.picked !== bid) placeBin(MAP.picked, zid, L, K); MAP.picked = null; return mapOrZoneParts(); }
+  }
+  if (bid) return go('bin-' + bid);
+  const z = Z(zid); MAP.slot = { zid, l: L, k: K };
+  const cands = live('bins').filter((b) => !placed(b, Z(b.zoneId))).sort((a, b) => (a.zoneId === zid ? -1 : 0) - (b.zoneId === zid ? -1 : 0) || num(a.code, b.code));
+  openSheet(`<h3>${esc(levelName(z, L).replace(/^\w/, (c) => c.toUpperCase()))}${spotName(z, K) ? ', ' + esc(spotName(z, K)) : ''}</h3>
+    <p class="note">Section ${esc(z.letter)}. Put a tote here:</p>
+    <button class="pri" style="width:100%" data-act="newHere">+ New tote in this spot</button>
+    ${cands.length ? `<p class="note">Or pick one that isn't on a shelf yet:</p><div class="tl">${cands.map((b) => `<button class="chip" data-placebin="${esc(b.id)}">${esc(b.code)} ${esc(b.name || '')} <small>${esc(Z(b.zoneId) ? 'Section ' + Z(b.zoneId).letter : 'no section')}</small></button>`).join('')}</div>` : ''}
+    <button class="ghost" style="width:100%;margin-top:12px" data-act="closeSheet">Cancel</button>`);
+}
+function mapOrZoneParts() { if (st.view === 'map') mapParts(); else if (st.view === 'zone') zoneParts(); }
+async function mapClick(t, e) {
+  if (t.dataset.slot) { slotClick(t); return true; }
+  if (t.dataset.loose) { if (!MAP.move) { MAP.move = true; } MAP.picked = MAP.picked === t.dataset.loose ? null : t.dataset.loose; mapOrZoneParts(); return true; }
+  if (t.dataset.placebin) { const s = MAP.slot; closeSheet(); placeBin(t.dataset.placebin, s.zid, s.l, s.k); mapOrZoneParts(); return true; }
+  if (t.dataset.feat) {
+    const [label, w, h] = FEAT[t.dataset.feat], p = plan(), id = 'f' + rid(8);
+    setFeatures((fs) => [...fs, { id, kind: t.dataset.feat, label, w, h, x: fnum(p.w / 2 - w / 2, 0, p.w), y: fnum(p.h / 2 - h / 2, 0, p.h) }]);
+    MAP.sel = 'f:' + id; mapParts(); toast(`${label} added in the middle — drag it into place.`); return true;
+  }
+  switch (t.dataset.act) {
+    case 'arrange': MAP.arrange = !MAP.arrange; MAP.sel = null; mapParts(); return true;
+    case 'moveMode': MAP.move = !MAP.move; MAP.picked = null; mapOrZoneParts(); return true;
+    case 'closeSheet': closeSheet(); return true;
+    case 'newHere': { const s = MAP.slot; closeSheet(); const id = newBin(s.zid); put('bins', id, { level: s.l, slot: s.k }, 0); return true; }
+    case 'rot': { const b = elBox(MAP.sel); if (b) { saveBox(MAP.sel, { ...b, w: b.h, h: b.w }); mapParts(); } return true; }
+    case 'delFeat': { const id = MAP.sel.slice(2); setFeatures((fs) => fs.filter((f) => f.id !== id)); MAP.sel = null; mapParts(); return true; }
+  }
+  return false;
+}
+function mapInput(t) {
+  if (t.id === 'pw' || t.id === 'ph') { const p = plan(); put('plan', 'main', { w: t.id === 'pw' ? fnum(t.value, 6, 200) : p.w, h: t.id === 'ph' ? fnum(t.value, 6, 200) : p.h, features: p.features || [] }, 600); clearTimeout(mapInput.t); mapInput.t = setTimeout(() => { const pb = $('#planbox'); if (pb) pb.innerHTML = planSVG(Z(st.id) ? st.id : B(st.id)?.zoneId); }, 400); return true; }
+  if ((t.id === 'ew' || t.id === 'eh') && MAP.sel) { const b = elBox(MAP.sel); if (!b) return true; b[t.id === 'ew' ? 'w' : 'h'] = fnum(t.value, 0.5, 100); saveBox(MAP.sel, b); clearTimeout(mapInput.t); mapInput.t = setTimeout(() => { const pb = $('#planbox'); if (pb) pb.innerHTML = planSVG(); }, 400); return true; }
+  if (t.id === 'el' && MAP.sel) { const id = MAP.sel.slice(2); setFeatures((fs) => fs.map((f) => (f.id === id ? { ...f, label: t.value } : f))); clearTimeout(mapInput.t); mapInput.t = setTimeout(() => { const pb = $('#planbox'); if (pb) pb.innerHTML = planSVG(); }, 400); return true; }
+  return false;
+}
+
 /* ---------- start ---------- */
 (async () => {
-  try { const saved = await idb.get('kv', 'state'); if (saved) { S.zones = saved.zones || {}; S.bins = saved.bins || {}; } }
+  try { const saved = await idb.get('kv', 'state'); if (saved) { S.zones = saved.zones || {}; S.bins = saved.bins || {}; S.plan = saved.plan || {}; } }
   catch { toast('This phone blocked storage — totes will not be saved.', 8000); }
   route();
   const cfg = lsGet(SYNC_KEY);

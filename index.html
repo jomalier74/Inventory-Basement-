@@ -93,6 +93,57 @@ table.t{width:100%;border-collapse:collapse;background:var(--card);font-size:15p
 .tw{border:1.5px solid var(--line);border-radius:14px;overflow:auto;max-height:calc(100vh - 230px)}
 .btnlike{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 16px;border-radius:12px;font-weight:600;cursor:pointer}
 .btnlike input{display:none}
+.bpbtn{display:block;width:100%;padding:0;margin-top:14px;border-radius:16px;overflow:hidden;background:#1b4f8f;border:2px solid #8fb3e6;text-align:left;color:#eaf2ff}
+.bpbtn svg{display:block;width:100%;height:auto;max-height:300px}
+.bpcap{display:block;padding:10px 14px 12px;font-size:14px;color:#cfe0fa;font-weight:400;border-top:1.5px dashed #8fb3e6}
+.bpcap b{display:block;font:800 20px Archivo,Inter,sans-serif;color:#fff}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.chip{background:var(--card);border:1.5px solid var(--line);border-radius:999px;min-height:40px;padding:0 14px;font-weight:600;font-size:14px;text-align:left}
+.chip small{color:var(--mute);font-weight:400}
+.chip.picked{border-color:#2f7ee8;box-shadow:0 0 0 3px #2f7ee855}
+.chip.hotc{border-color:#ff5a36;box-shadow:0 0 0 3px #ff5a3655}
+.dlg .tl .chip{width:100%;border-radius:12px}
+.dlg h3{font-size:20px;margin-bottom:4px}
+.dlg{max-height:85vh;overflow:auto}
+.plan{border-radius:14px;overflow:hidden;border:2px solid #8fb3e6;background:#1b4f8f}
+.plan svg{display:block;width:100%;height:auto;max-height:62vh;touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none}
+.plan.arr svg{touch-action:none}
+.plan .z{cursor:pointer}
+.plan .z rect{fill:#151514;stroke:#f5c518;stroke-width:3}
+.plan .z text{fill:#f5c518;font-family:Archivo,Inter,sans-serif;font-weight:800;pointer-events:none}
+.plan .z.sel rect{fill:#f5c518;stroke:#fff}
+.plan .z .pin{fill:#f5c518;stroke:#151514;stroke-width:2}
+.plan .z text.pint{fill:#151514}
+.plan .z.sel .pin{fill:#fff}
+.plan .z.hot .pin{fill:#ff5a36;stroke:#fff;animation:none}
+.plan .z.hot text.pint{fill:#fff}
+.plan .z.sel text{fill:#151514}
+.plan .z.hot rect{stroke:#ff5a36;stroke-width:6;animation:zp .8s infinite alternate}
+@keyframes zp{to{stroke-width:14}}
+.plan .f rect{fill:#3c6ead;stroke:#eaf2ff;stroke-width:1.5;stroke-dasharray:5 3}
+.plan .f line{stroke:#cfe0fa;stroke-width:1}
+.plan .f text{fill:#eaf2ff;font-family:Inter,sans-serif;pointer-events:none}
+.plan .picked rect{stroke:#7cc4ff;stroke-width:5;stroke-dasharray:8 5}
+.plan.arr .z,.plan.arr .f{cursor:grab}
+.rack{background:#1b4f8f;border-radius:16px;padding:14px 10px 10px;border:2px solid #8fb3e6;background-image:linear-gradient(#5f8fd055 1px,transparent 1px),linear-gradient(90deg,#5f8fd055 1px,transparent 1px);background-size:12px 12px}
+.lvl{display:grid;grid-template-columns:58px minmax(0,1fr);gap:6px;align-items:end;margin-bottom:8px}
+.lvlname{font-size:11px;color:#cfe0fa;line-height:1.2;padding-bottom:12px}
+.slots{display:grid;gap:6px;padding:6px 6px 0;border-left:5px solid #eaf2ff;border-right:5px solid #eaf2ff;border-bottom:9px solid #f5c518}
+.tote{background:#151514;color:#f4f3ee;border-radius:7px 7px 4px 4px;padding:0 4px 6px;min-height:76px;display:flex;flex-direction:column;align-items:center;font-weight:600;overflow:hidden;border:1px solid #eaf2ff55}
+.tote .lid{display:block;height:13px;background:#f5c518;margin:0 -4px 6px;width:calc(100% + 8px)}
+.tote b{font:800 16px Archivo,Inter,sans-serif;color:#f5c518}
+.tote small{font-size:11px;color:#d8d6ce;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;font-weight:400}
+.slot.empty{background:transparent;border:2px dashed #9fc0ec;color:#cfe0fa;min-height:76px;font-size:24px;font-weight:400}
+.tote.hot{outline:4px solid #ff5a36;outline-offset:2px;animation:tp .8s infinite alternate}
+@keyframes tp{to{outline-color:#ffd0c4}}
+.tote.picked{outline:4px solid #7cc4ff;outline-offset:2px}
+.banner{background:var(--k);color:#f4f3ee;border-left:8px solid var(--y);border-radius:12px;padding:12px 14px;margin-bottom:12px;font-size:17px}
+.banner b{color:var(--y)}
+.wherebig{font-weight:600;font-size:17px;margin:6px 0 10px}
+.cw{display:flex;flex-direction:column}
+.cw .card{border-bottom-left-radius:0;border-bottom-right-radius:0}
+.mapb{display:flex;align-items:center;gap:8px;text-align:left;background:#1b4f8f;color:#fff;border-radius:0 0 16px 16px;font-size:14px;padding:8px 12px;min-height:48px}
+.mapb svg{width:20px;height:20px;flex:none;color:#f5c518}
 .strip{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;padding:10px 0 4px}
 .strip img{flex:none;width:120px;height:120px;object-fit:cover;border-radius:10px;scroll-snap-align:start;cursor:pointer;background:var(--line)}
 .addp{flex:none;width:120px;height:120px;display:grid;grid-template-rows:1fr 1fr;gap:6px;scroll-snap-align:start}
@@ -127,6 +178,7 @@ table.t{width:100%;border-collapse:collapse;background:var(--card);font-size:15p
   <p class="stats" id="stats">Loading…</p>
   <div class="sbox"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.4"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
   <input id="q" type="search" placeholder="Find an item… e.g. Christmas lights" autocomplete="off" aria-label="Search items"></div>
+  <button class="bpbtn" data-go="map" aria-label="Open the basement map"><span id="bp"></span><span class="bpcap"><b>Basement map</b> Floor plan and racks — see where every tote is</span></button>
   <div class="hbtns"><label class="hb scan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Scan a tote<input type="file" accept="image/*" capture="environment" data-scan></label>
   <button class="hb" data-go="table"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/></svg>Table view</button></div>
 </div></header>
@@ -135,6 +187,7 @@ table.t{width:100%;border-collapse:collapse;background:var(--card);font-size:15p
 <div id="toast" hidden role="status"></div>
 <div class="ov" id="viewer" hidden><img id="vimg" alt="Photo"><div class="row"><button class="danger" id="vdel" style="color:#ff8a80">Delete photo</button><button class="pri" id="vclose">Close</button></div></div>
 <div class="ov" id="dlg" hidden><div class="dlg"><p id="dlgMsg"></p><div class="row"><button class="ghost" id="dlgNo">Cancel</button><button class="danger" id="dlgOk">Delete</button></div></div></div>
+<div class="ov" id="sheet" hidden><div class="dlg" id="sheetBody"></div></div>
 <div class="bar" id="bar"></div>
 <script src="app.js"></script>
 </body></html>
