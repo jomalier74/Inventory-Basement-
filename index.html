@@ -74,6 +74,25 @@ mark{background:var(--y);color:#151514;border-radius:3px;padding:0 2px}
 .pg{background:var(--card);border:1.5px solid var(--line);border-radius:16px;padding:14px;margin:12px 0}
 .pg h3{font-size:18px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 .pg h3 small{font:500 13px Inter;color:var(--mute)}
+.hbtns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.hb{display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;border-radius:14px;font-weight:600;cursor:pointer;background:#2e2e2a;color:#f4f3ee;font-size:16px;padding:0 10px}
+.hb.scan{background:var(--y);color:#151514}
+.hb svg,.pbtn svg{width:22px;height:22px;flex:none}
+.hb input,.pbtn input{display:none}
+.pbtns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.pbtn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:54px;border-radius:12px;font-weight:600;cursor:pointer;border:1.5px solid var(--line);font-size:15px;text-align:center;padding:0 8px}
+.pbtn.cam{background:var(--y);color:#151514;border-color:var(--y)}
+.nophoto{color:var(--mute);font-size:14px;padding:6px 0 0}
+table.t{width:100%;border-collapse:collapse;background:var(--card);font-size:15px}
+.t th{position:sticky;top:0;background:var(--k);color:#f4f3ee;text-align:left;padding:10px 8px;font-weight:600;cursor:pointer;white-space:nowrap;border-bottom:4px solid var(--y)}
+.t td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.t tr:nth-child(even) td{background:light-dark(#faf9f5,#232321)}
+.t tbody tr{cursor:pointer}
+.t .q{text-align:right;width:52px}
+.t small{display:block;color:var(--mute);font-size:13px}
+.tw{border:1.5px solid var(--line);border-radius:14px;overflow:auto;max-height:calc(100vh - 230px)}
+.btnlike{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 16px;border-radius:12px;font-weight:600;cursor:pointer}
+.btnlike input{display:none}
 .strip{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;padding:10px 0 4px}
 .strip img{flex:none;width:120px;height:120px;object-fit:cover;border-radius:10px;scroll-snap-align:start;cursor:pointer;background:var(--line)}
 .addp{flex:none;width:120px;height:120px;display:grid;grid-template-rows:1fr 1fr;gap:6px;scroll-snap-align:start}
@@ -108,6 +127,8 @@ mark{background:var(--y);color:#151514;border-radius:3px;padding:0 2px}
   <p class="stats" id="stats">Loading…</p>
   <div class="sbox"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.4"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
   <input id="q" type="search" placeholder="Find an item… e.g. Christmas lights" autocomplete="off" aria-label="Search items"></div>
+  <div class="hbtns"><label class="hb scan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Scan a tote<input type="file" accept="image/*" capture="environment" data-scan></label>
+  <button class="hb" data-go="table"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/></svg>Table view</button></div>
 </div></header>
 <div class="top" id="top" hidden><div class="wrap"><button id="back" aria-label="Back">← Back</button><b id="topTitle"></b></div></div>
 <main class="wrap" id="app"></main>

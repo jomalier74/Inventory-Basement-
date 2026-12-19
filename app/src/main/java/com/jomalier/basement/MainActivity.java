@@ -2,6 +2,12 @@ package com.jomalier.basement;
 
 import android.app.Activity;
 import android.content.ClipData;
+import android.content.ContentValues;
+import android.os.Build;
+import android.os.Environment;
+import android.widget.Toast;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -83,6 +89,20 @@ public class MainActivity extends Activity {
                 fileCb = cb;
                 camFile = null;
                 camUri = null;
+                boolean images = true;
+                String[] acc = params.getAcceptTypes();
+                if (acc != null && acc.length > 0 && acc[0] != null && !acc[0].isEmpty()) {
+                    images = false;
+                    for (String a : acc) if (a != null && a.startsWith("image")) images = true;
+                }
+                if (!images) {
+                    Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+                    pick.addCategory(Intent.CATEGORY_OPENABLE);
+                    pick.setType("*/*");
+                    try { startActivityForResult(Intent.createChooser(pick, "Open inventory file"), REQ_FILE); }
+                    catch (Exception e) { fileCb = null; return false; }
+                    return true;
+                }
                 Intent cam = null;
                 try {
                     File dir = new File(getCacheDir(), "cam");
@@ -156,6 +176,46 @@ public class MainActivity extends Activity {
     private class Bridge {
         @JavascriptInterface
         public boolean canRead() { return true; }
+
+        /** Opens the phone's share menu (Gmail, Quick Share, Drive, WhatsApp...) with a file the app made. */
+        @JavascriptInterface
+        public void shareFile(final String name, final String mime, final String base64) {
+            runOnUiThread(() -> {
+                try {
+                    File dir = new File(getCacheDir(), "share");
+                    if (!dir.exists()) dir.mkdirs();
+                    File f = new File(dir, name.replaceAll("[^A-Za-z0-9._ -]", "_"));
+                    try (FileOutputStream out = new FileOutputStream(f)) { out.write(Base64.decode(base64, Base64.DEFAULT)); }
+                    Uri u = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", f);
+                    Intent i = new Intent(Intent.ACTION_SEND);
+                    i.setType(mime);
+                    i.putExtra(Intent.EXTRA_STREAM, u);
+                    i.putExtra(Intent.EXTRA_SUBJECT, name);
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(i, "Send inventory file"));
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "Could not share the file", Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+
+        /** Saves a file into the phone's Downloads folder. Returns false if this Android version can't. */
+        @JavascriptInterface
+        public boolean saveFile(final String name, final String mime, final String base64) {
+            if (Build.VERSION.SDK_INT < 29) return false;
+            try {
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                if (u == null) return false;
+                try (OutputStream out = getContentResolver().openOutputStream(u)) { out.write(Base64.decode(base64, Base64.DEFAULT)); }
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
 
         /** Reads the text in a photo on the phone itself (free, works offline). */
         @JavascriptInterface

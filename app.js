@@ -207,7 +207,7 @@ const img = (pid, cls = 'thumb') => `<img class="${cls}" data-pid="${esc(pid)}" 
 let st = { view: 'home', id: null, q: '' }, fresh = new Set();
 function route() {
   const h = location.hash.slice(1), m = h.match(/^(zone|bin)-(.+)$/);
-  st.view = m ? m[1] : h === 'settings' ? 'settings' : 'home'; st.id = m ? m[2] : null; fresh = new Set(); render(); scrollTo(0, 0);
+  st.view = m ? m[1] : h === 'settings' || h === 'table' ? h : 'home'; st.id = m ? m[2] : null; fresh = new Set(); render(); scrollTo(0, 0);
 }
 const go = (h) => { if (location.hash === '#' + h) route(); else location.hash = h; };
 window.addEventListener('hashchange', route);
@@ -227,12 +227,12 @@ function stats() {
 function render() {
   const home = st.view === 'home';
   $('#hero').hidden = !home; $('#top').hidden = home;
-  if (home) renderHome(); else if (st.view === 'zone') renderZone(); else if (st.view === 'bin') renderBin(); else renderSettings();
+  if (home) renderHome(); else if (st.view === 'zone') renderZone(); else if (st.view === 'bin') renderBin(); else if (st.view === 'table') renderTable(); else renderSettings();
   hydrate();
 }
 function refresh() {
   if (st.view === 'home') { renderHome(); hydrate(); }
-  else if (st.view === 'zone') zoneParts(); else if (st.view === 'bin') binParts(false); else stats();
+  else if (st.view === 'zone') zoneParts(); else if (st.view === 'bin') binParts(false); else if (st.view === 'table') tableRows(); else stats();
 }
 
 /* ---------- home + search ---------- */
@@ -279,9 +279,12 @@ function renderHome() {
 }
 
 /* ---------- section ---------- */
-function photoStrip(ids, kind, label) {
-  return `<div class="strip">${(ids || []).map((id) => `<img data-pid="${esc(id)}" data-photo="${esc(id)}" data-kind="${kind}" alt="">`).join('')}
-  <div class="addp"><label class="cam">Camera<input type="file" accept="image/*" capture="environment" data-up="${kind}"></label><label>Gallery<input type="file" accept="image/*" multiple data-up="${kind}"></label></div></div>`;
+const CAM_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+const GAL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg>';
+function photoStrip(ids, kind) {
+  const cam = { note: 'Photo of list', in: 'Photo inside', out: 'Photo outside', zone: 'Take photo' }[kind] || 'Take photo';
+  return `${(ids || []).length ? `<div class="strip">${ids.map((id) => `<img data-pid="${esc(id)}" data-photo="${esc(id)}" data-kind="${kind}" alt="">`).join('')}</div>` : '<p class="nophoto">No photos yet.</p>'}
+  <div class="pbtns"><label class="pbtn cam">${CAM_SVG}${cam}<input type="file" accept="image/*" capture="environment" data-up="${kind}"></label><label class="pbtn">${GAL_SVG}From gallery<input type="file" accept="image/*" multiple data-up="${kind}"></label></div>`;
 }
 function renderZone() {
   const z = Z(st.id); if (!z) return go('home');
@@ -299,7 +302,7 @@ function zoneParts() {
   const bs = binsIn(z.id);
   $('#zcount').textContent = bs.length; $('#zpc').textContent = (z.photos || []).length;
   $('#ztotes').innerHTML = bs.map((b) => binCard(b)).join('') || '<div class="empty">No totes in this section yet.</div>';
-  $('#zph').innerHTML = photoStrip(z.photos, 'zone', 'Add photo');
+  $('#zph').innerHTML = photoStrip(z.photos, 'zone');
   for (const [k, f] of [['zname', 'name'], ['zdesc', 'desc']]) { const e = $('#' + k); if (e && document.activeElement !== e && e.value !== (z[f] || '')) e.value = z[f] || ''; }
   hydrate(app);
 }
@@ -382,6 +385,10 @@ function renderSettings() {
     <textarea id="syncIn" rows="5" placeholder="Paste firebaseConfig { ... }  or a sync key BIN1...."></textarea>
     <button class="pri ai" data-act="startSync">Connect</button>`}
   </div>
+  <div class="pg"><h3>Excel file</h3>
+    <p class="note" style="margin-top:6px">Make an Excel file (.xlsx) of every section, tote and item. Send it to another phone, open it in Excel or Google Sheets, or keep it as a backup. Opening a file adds what's in it to this phone and never erases anything. Photos aren't included; use sync for photos.</p>
+    ${excelButtons()}
+  </div>
   <div class="pg"><h3>Reading handwriting</h3>
     <p class="note" style="margin-top:6px">${hasPhoneReader() ? 'This Android app already reads neat writing for free, on the phone. ' : ''}A Claude API key reads messy handwriting much better and unlocks “Identify items from inside photos”. Get one at console.anthropic.com — each photo costs about a cent. The key stays on this phone only.</p>
     <label class="f"><span>Claude API key</span><input id="aikey" type="password" autocomplete="off" value="${esc(AI.key)}" placeholder="sk-ant-..."></label>
@@ -393,7 +400,7 @@ function renderSettings() {
 
 /* ---------- actions ---------- */
 function newZone() { const id = 'z' + rid(10); put('zones', id, { letter: nextLetter(), name: '', desc: '', photos: [], created: Date.now() }, 0); go('zone-' + id); }
-function newBin(zid = '') { const id = 'b' + rid(10), code = nextCode(zid); put('bins', id, { code, name: '', zoneId: zid, items: [], notes: '', photos: { in: [], note: [], out: [] }, created: Date.now() }, 0); go('bin-' + id); toast(`Tote ${code} created — write that number on its lid.`, 5000); }
+function newBin(zid = '') { const id = 'b' + rid(10), code = nextCode(zid); put('bins', id, { code, name: '', zoneId: zid, items: [], notes: '', photos: { in: [], note: [], out: [] }, created: Date.now() }, 0); go('bin-' + id); toast(`Tote ${code} created — write that number on its lid.`, 5000); return id; }
 function addItem() {
   const n = $('#newItem').value.trim(); if (!n) return;
   const b = B(st.id); put('bins', b.id, { items: [...(b.items || []), { n, q: $('#newQty').value.trim() }] }, 0);
@@ -404,6 +411,7 @@ $('#back').onclick = () => window.__back();
 $('#openSettings').onclick = () => go('settings');
 
 document.addEventListener('click', async (e) => {
+  const row0 = e.target.closest('tr[data-bin]'); if (row0) return go('bin-' + row0.dataset.bin);
   const t = e.target.closest('button,[data-photo]'); if (!t) return;
   if (t.dataset.go) return go(t.dataset.go);
   if (t.dataset.photo) return openViewer(t.dataset.photo, t.dataset.kind, t.src);
@@ -434,6 +442,9 @@ document.addEventListener('click', async (e) => {
       return;
     }
     case 'copyKey': try { await navigator.clipboard.writeText(Sync.key()); toast('Sync key copied'); } catch { const r = document.createRange(); r.selectNodeContents($('#synckey')); getSelection().removeAllRanges(); getSelection().addRange(r); toast('Key selected — tap Copy'); } return;
+    case 'sendXlsx': return exportXlsx('send');
+    case 'saveXlsx': return exportXlsx('save');
+    case 'sort': { const k = t.dataset.k; TB.dir = TB.sort === k ? -TB.dir : 1; TB.sort = k; return tableRows(); }
     case 'stopSync': if (await ask('Turn off sync on this phone? Your totes stay on this phone; other phones keep theirs.', 'Turn off')) Sync.stop(); return;
   }
 });
@@ -442,6 +453,7 @@ document.addEventListener('input', (e) => {
   const t = e.target, id = st.id;
   const map = { zname: ['zones', 'name'], zdesc: ['zones', 'desc'], bname: ['bins', 'name'], bcode: ['bins', 'code'], bnotes: ['bins', 'notes'] };
   if (map[t.id]) { const [c, f] = map[t.id]; put(c, id, { [f]: t.value }); if (t.id === 'bcode') $('#topTitle').textContent = 'Tote ' + t.value; return; }
+  if (t.id === 'tq') { TB.q = t.value; return tableRows(); }
   if (t.id === 'aikey') { AI.key = t.value.trim(); lsSet(AI_KEY, AI); return; }
   const row = t.closest('.item');
   if (row) { const b = B(id), items = (b.items || []).map((x) => ({ ...x })), i = +row.dataset.i; if (!items[i]) return; if (t.classList.contains('in')) items[i].n = t.value; else items[i].q = t.value; put('bins', id, { items }); }
@@ -450,6 +462,15 @@ document.addEventListener('change', async (e) => {
   const t = e.target;
   if (t.id === 'bzone') { put('bins', st.id, { zoneId: t.value }, 0); return; }
   if (t.id === 'aimodel') { AI.model = t.value; lsSet(AI_KEY, AI); return; }
+  if (t.dataset.scan !== undefined && t.files?.length) {
+    const files = [...t.files]; t.value = '';
+    const id = newBin('');
+    const ids = await addPhotos(files); if (!ids.length) return;
+    put('bins', id, { photos: { in: [], out: [], note: ids } }, 0);
+    if (st.view === 'bin' && st.id === id) { binParts(false); if (hasClaude() || hasPhoneReader()) { const btn = document.querySelector('[data-act=readNote]'); if (btn) readPhotos('note', btn); } else toast('Photo saved. Type the items in, or add a Claude key in Settings to read handwriting.', 6000); }
+    return;
+  }
+  if (t.dataset.import !== undefined && t.files?.length) { const f = t.files[0]; t.value = ''; return importFile(f); }
   if (t.dataset.up && t.files?.length) {
     const kind = t.dataset.up, files = [...t.files], id = st.id; t.value = '';
     const ids = await addPhotos(files); if (!ids.length) return;
@@ -470,6 +491,227 @@ $('#vdel').onclick = async () => {
   else { const b = B(st.id), ph = { ...(b.photos || {}) }; ph[kind] = (ph[kind] || []).filter((x) => x !== id); put('bins', b.id, { photos: ph }, 0); binParts(false); }
   dropPhoto(id);
 };
+
+/* ---------- Excel file (.xlsx): write, read, table view ---------- */
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = (b) => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+function zipStore(files) {
+  const enc = new TextEncoder(), parts = [], central = []; let off = 0;
+  for (const f of files) {
+    const nm = enc.encode(f.name), d = typeof f.data === 'string' ? enc.encode(f.data) : f.data, crc = crc32(d);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true); h.setUint16(10, 0, true); h.setUint16(12, 0x21, true);
+    h.setUint32(14, crc, true); h.setUint32(18, d.length, true); h.setUint32(22, d.length, true); h.setUint16(26, nm.length, true); h.setUint16(28, 0, true);
+    parts.push(new Uint8Array(h.buffer), nm, d);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true); c.setUint16(12, 0, true); c.setUint16(14, 0x21, true);
+    c.setUint32(16, crc, true); c.setUint32(20, d.length, true); c.setUint32(24, d.length, true); c.setUint16(28, nm.length, true); c.setUint32(42, off, true);
+    central.push(new Uint8Array(c.buffer), nm); off += 30 + nm.length + d.length;
+  }
+  const cs = central.reduce((s, a) => s + a.length, 0), e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, cs, true); e.setUint32(16, off, true);
+  return new Blob([...parts, ...central, new Uint8Array(e.buffer)], { type: XLSX_MIME });
+}
+const xesc = (s) => String(s ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const colName = (i) => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+function sheetXml(rows, widths) {
+  const body = rows.map((r, ri) => `<row r="${ri + 1}">${r.map((v, ci) => {
+    const ref = colName(ci) + (ri + 1), st = ri === 0 ? ' s="1"' : '';
+    if (ri > 0 && typeof v === 'number') return `<c r="${ref}"${st}><v>${v}</v></c>`;
+    return `<c r="${ref}" t="inlineStr"${st}><is><t xml:space="preserve">${xesc(v)}</t></is></c>`;
+  }).join('')}</row>`).join('');
+  const last = colName(rows[0].length - 1) + rows.length;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${body}</sheetData><autoFilter ref="A1:${last}"/></worksheet>`;
+}
+function buildXlsx(sheets) { // [{name, rows, widths}]
+  const files = [
+    { name: '[Content_Types].xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>` },
+    { name: '_rels/.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
+    { name: 'xl/workbook.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${xesc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets><definedNames>${sheets.map((s, i) => `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">'${xesc(s.name)}'!$A$1:$${colName(s.rows[0].length - 1)}$${s.rows.length}</definedName>`).join('')}</definedNames></workbook>` },
+    { name: 'xl/_rels/workbook.xml.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
+    { name: 'xl/styles.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF5C518"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>` },
+    ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: sheetXml(s.rows, s.widths) })),
+  ];
+  return zipStore(files);
+}
+const qnum = (q) => (/^\d+(\.\d+)?$/.test(String(q ?? '').trim()) ? +q : String(q ?? ''));
+function inventorySheets() {
+  const zs = sortZ(), allBins = live('bins').sort((a, b) => num(a.code, b.code));
+  const zl = (b) => Z(b.zoneId)?.letter || '', zn = (b) => (Z(b.zoneId) ? zname(b.zoneId) : '');
+  const items = [['Section', 'Section name', 'Tote #', 'Tote name', 'Item', 'Qty', 'Section ID', 'Tote ID']];
+  for (const b of allBins) for (const it of b.items || []) items.push([zl(b), zn(b), b.code || '', b.name || '', it.n || '', qnum(it.q), Z(b.zoneId) ? b.zoneId : '', b.id]);
+  const totes = [['Tote #', 'Tote name', 'Section', 'Section name', 'Items', 'Photos', 'Notes', 'Section ID', 'Tote ID']];
+  for (const b of allBins) totes.push([b.code || '', b.name || '', zl(b), zn(b), nItems(b), Object.values(b.photos || {}).flat().length, b.notes || '', Z(b.zoneId) ? b.zoneId : '', b.id]);
+  const secs = [['Section', 'Section name', 'Where / notes', 'Totes', 'Items', 'Section ID']];
+  for (const z of zs) { const bs = binsIn(z.id); secs.push([z.letter, z.name || '', z.desc || '', bs.length, bs.reduce((s, b) => s + nItems(b), 0), z.id]); }
+  return [
+    { name: 'Items', rows: items, widths: [9, 22, 9, 24, 32, 7, 14, 14] },
+    { name: 'Totes', rows: totes, widths: [9, 24, 9, 22, 8, 8, 36, 14, 14] },
+    { name: 'Sections', rows: secs, widths: [9, 24, 30, 8, 8, 14] },
+  ];
+}
+function blobToB64(blob) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); }); }
+async function exportXlsx(how) {
+  if (!live('bins').length && !live('zones').length) return toast('Nothing to export yet — add a section or tote first.');
+  const d = new Date(), stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const name = `Basement inventory ${stamp}.xlsx`, blob = buildXlsx(inventorySheets());
+  if (window.Android?.shareFile) {
+    const b64 = await blobToB64(blob);
+    if (how === 'save') { if (Android.saveFile(name, XLSX_MIME, b64)) return toast(`Saved to Downloads: ${name}`, 6000); toast('This phone can\'t save to Downloads — choose where to send it instead.'); }
+    return Android.shareFile(name, XLSX_MIME, b64);
+  }
+  const f = new File([blob], name, { type: XLSX_MIME });
+  if (how === 'send' && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); toast('Excel file downloaded');
+}
+
+/* reading .xlsx / .csv */
+async function unzip(buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf), dec = new TextDecoder(); let e = -1;
+  for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error('That file isn\'t an Excel (.xlsx) file.');
+  const n = dv.getUint16(e + 10, true), out = {}; let p = dv.getUint32(e + 16, true);
+  for (let k = 0; k < n; k++) {
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true);
+    const name = dec.decode(u8.subarray(p + 46, p + 46 + nl)); p += 46 + nl + xl + cl;
+    const start = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
+    out[name.toLowerCase()] = { method, data: u8.subarray(start, start + csize) };
+  }
+  return async (name) => {
+    const f = out[name.toLowerCase()]; if (!f) return null;
+    let d = f.data;
+    if (f.method === 8) d = new Uint8Array(await new Response(new Blob([d]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    else if (f.method !== 0) throw new Error('This Excel file uses a format the app can\'t open.');
+    return dec.decode(d);
+  };
+}
+const colIdx = (ref) => { const m = /^[A-Z]+/.exec(ref); let n = 0; for (const ch of m ? m[0] : 'A') n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+async function readXlsx(buf) {
+  const get = await unzip(buf), P = (s) => new DOMParser().parseFromString(s, 'application/xml'), kids = (el, tag) => [...el.getElementsByTagName(tag)];
+  const wbx = await get('xl/workbook.xml'); if (!wbx) throw new Error('That file isn\'t an Excel (.xlsx) file.');
+  const rels = {}; const rx = await get('xl/_rels/workbook.xml.rels');
+  if (rx) kids(P(rx), 'Relationship').forEach((r) => { rels[r.getAttribute('Id')] = r.getAttribute('Target'); });
+  const ssx = await get('xl/sharedStrings.xml');
+  const ss = ssx ? kids(P(ssx), 'si').map((si) => kids(si, 't').filter((t) => t.parentNode.nodeName !== 'rPh').map((t) => t.textContent).join('')) : [];
+  const sheets = {};
+  for (const s of kids(P(wbx), 'sheet')) {
+    const rid = s.getAttribute('r:id') || s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+    let t = rels[rid] || ''; t = t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, '');
+    const x = await get(t); if (!x) continue;
+    const rows = [];
+    for (const row of kids(P(x), 'row')) {
+      const r = []; let ci = 0;
+      for (const c of kids(row, 'c')) {
+        const ref = c.getAttribute('r'); if (ref) ci = colIdx(ref);
+        const ty = c.getAttribute('t'), v = c.getElementsByTagName('v')[0]?.textContent ?? '';
+        r[ci] = ty === 's' ? ss[+v] ?? '' : ty === 'inlineStr' ? kids(c, 't').map((n) => n.textContent).join('') : v;
+        ci++;
+      }
+      rows.push(Array.from(r, (x) => x ?? ''));
+    }
+    sheets[s.getAttribute('name')] = rows;
+  }
+  return sheets;
+}
+function parseCSV(text) {
+  const rows = []; let row = [], cur = '', q = false;
+  const sep = (text.split('\n')[0].match(/;/g) || []).length > (text.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === sep) { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
+    else cur += ch;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows;
+}
+function asTable(rows) {
+  if (!rows || !rows.length) return [];
+  const h = rows[0].map((c) => String(c ?? '').trim().toLowerCase());
+  return rows.slice(1).filter((r) => r.some((c) => String(c ?? '').trim())).map((r) => { const o = {}; h.forEach((k, i) => { if (k) o[k] = String(r[i] ?? '').trim(); }); return o; });
+}
+const pick = (o, ...keys) => { for (const k of keys) if (o[k] !== undefined && o[k] !== '') return o[k]; return ''; };
+async function importFile(file) {
+  toast('Opening file…', 60000);
+  try {
+    let sheets;
+    if (/\.csv$/i.test(file.name) || file.type === 'text/csv') sheets = { Items: parseCSV(await file.text()) };
+    else sheets = await readXlsx(await file.arrayBuffer());
+    const byName = (n) => { const k = Object.keys(sheets).find((x) => x.trim().toLowerCase() === n); return k ? asTable(sheets[k]) : null; };
+    const secRows = byName('sections') || [], toteRows = byName('totes') || [];
+    const itemRows = byName('items') || byName('inventory') || asTable(sheets[Object.keys(sheets)[0]]);
+    let nz = 0, nb = 0, ni = 0;
+    const findZone = (o) => {
+      const id = pick(o, 'section id'), letter = pick(o, 'section', 'section letter', 'shelf'), name = pick(o, 'section name', 'shelf name');
+      if (!letter && !name && !id) return '';
+      let z = (id && S.zones[id]) || live('zones').find((x) => letter && String(x.letter).toLowerCase() === letter.toLowerCase()) || live('zones').find((x) => name && String(x.name).toLowerCase() === name.toLowerCase());
+      if (z) { const f = {}; if (z.del) f.del = false; if (name && !z.name) f.name = name; if (Object.keys(f).length) put('zones', z.id, f, 0); return z.id; }
+      const zid = id || 'z' + rid(10);
+      put('zones', zid, { letter: letter || nextLetter(), name: name || '', desc: pick(o, 'where / notes', 'where', 'notes'), photos: [], created: Date.now(), del: false }, 0); nz++;
+      return zid;
+    };
+    for (const o of secRows) { const zid = findZone(o); const d = pick(o, 'where / notes', 'where'); if (zid && d && !S.zones[zid].desc) put('zones', zid, { desc: d }, 0); }
+    const findTote = (o) => {
+      const id = pick(o, 'tote id'), code = pick(o, 'tote #', 'tote', 'tote number', 'bin', 'box'), name = pick(o, 'tote name', 'bin name', 'box name');
+      if (!code && !name && !id) return '';
+      const zid = findZone(o);
+      let b = (id && S.bins[id]) || live('bins').find((x) => code && String(x.code).toLowerCase() === code.toLowerCase()) || (!code && live('bins').find((x) => name && String(x.name).toLowerCase() === name.toLowerCase()));
+      if (b) { const f = {}; if (b.del) f.del = false; if (name && !b.name) f.name = name; if (zid && !Z(b.zoneId)) f.zoneId = zid; if (Object.keys(f).length) put('bins', b.id, f, 0); return b.id; }
+      const bid = id || 'b' + rid(10);
+      put('bins', bid, { code: code || nextCode(zid), name: name || '', zoneId: zid, items: [], notes: '', photos: { in: [], note: [], out: [] }, created: Date.now(), del: false }, 0); nb++;
+      return bid;
+    };
+    for (const o of toteRows) { const bid = findTote(o); const n = pick(o, 'notes'); if (bid && n && !String(S.bins[bid].notes || '').includes(n)) put('bins', bid, { notes: [S.bins[bid].notes, n].filter(Boolean).join('\n') }, 0); }
+    const add = {};
+    for (const o of itemRows) {
+      const n = pick(o, 'item', 'items', 'item name', 'name', 'contents'); if (!n) continue;
+      const bid = findTote(o) || findTote({ 'tote #': 'T-IMPORT', 'tote name': 'Imported items' });
+      (add[bid] = add[bid] || []).push({ n, q: pick(o, 'qty', 'quantity', 'count', '#') });
+    }
+    for (const [bid, list] of Object.entries(add)) {
+      const b = S.bins[bid], items = [...(b.items || [])], have = new Map(items.map((i, k) => [String(i.n).toLowerCase(), k]));
+      for (const it of list) { const k = it.n.toLowerCase(); if (have.has(k)) { const x = items[have.get(k)]; if (it.q && !x.q) items[have.get(k)] = { ...x, q: it.q }; continue; } have.set(k, items.length); items.push(it); ni++; }
+      put('bins', bid, { items }, 0);
+    }
+    toast(nz + nb + ni ? `Added ${plural(nz, 'section')}, ${plural(nb, 'tote')} and ${plural(ni, 'item')}.` : 'Everything in that file is already in the app.', 7000);
+    render();
+  } catch (e) { toast(e.message || 'Could not open that file.', 7000); }
+}
+
+/* spreadsheet-style table */
+const TB = { q: '', sort: 'tote', dir: 1 };
+const excelButtons = () => `<div class="row" style="margin-top:10px"><button class="pri" data-act="sendXlsx">Send Excel file</button><button class="sec" data-act="saveXlsx">Save to phone</button>
+  <label class="btnlike ghost">Open Excel file<input type="file" accept=".xlsx,.csv,${XLSX_MIME},text/csv" data-import></label></div>`;
+function renderTable() {
+  $('#topTitle').textContent = 'Table view';
+  $('#bar').innerHTML = '';
+  app.innerHTML = `<input id="tq" type="search" placeholder="Filter rows…" value="${esc(TB.q)}" aria-label="Filter table">
+  <p class="note" id="tcount"></p><div class="tw"><table class="t"><thead><tr>
+  <th data-act="sort" data-k="tote">Tote</th><th data-act="sort" data-k="item">Item</th><th data-act="sort" data-k="qty" class="q">Qty</th><th data-act="sort" data-k="sec">Section</th></tr></thead><tbody id="tbody"></tbody></table></div>
+  ${excelButtons()}<p class="note">Tap a row to open that tote. Tap a column title to sort.</p>`;
+  tableRows();
+}
+function tableRows() {
+  const tb = $('#tbody'); if (!tb) return;
+  const toks = TB.q.trim().toLowerCase().split(/\s+/).filter(Boolean), rows = [];
+  for (const b of live('bins')) {
+    const its = (b.items || []).length ? b.items : [{ n: '', q: '' }];
+    for (const it of its) {
+      const r = { b, item: it.n || '', qty: it.q || '', tote: b.code || '', name: b.name || '', sec: Z(b.zoneId) ? `${Z(b.zoneId).letter} ${Z(b.zoneId).name || ''}`.trim() : '' };
+      const hay = [r.item, r.tote, r.name, r.sec].join(' ').toLowerCase();
+      if (toks.every((t) => hay.includes(t))) rows.push(r);
+    }
+  }
+  const k = TB.sort, d = TB.dir;
+  rows.sort((a, b) => d * (k === 'qty' ? (parseFloat(a.qty) || 0) - (parseFloat(b.qty) || 0) : num(a[k], b[k]) || num(a.tote, b.tote) || num(a.item, b.item)));
+  $('#tcount').textContent = `${plural(rows.filter((r) => r.item).length, 'item')} in ${plural(new Set(rows.map((r) => r.b.id)).size, 'tote')}`;
+  tb.innerHTML = rows.map((r) => `<tr data-bin="${esc(r.b.id)}"><td><b>${hl(r.tote, toks)}</b><small>${hl(r.name, toks)}</small></td><td>${r.item ? hl(r.item, toks) : '<small>(no items)</small>'}</td><td class="q">${esc(r.qty)}</td><td>${hl(r.sec, toks)}</td></tr>`).join('')
+    || '<tr><td colspan="4"><small>No rows.</small></td></tr>';
+}
 
 /* ---------- start ---------- */
 (async () => {
