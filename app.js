@@ -963,6 +963,13 @@ function mapInput(t) {
   try { const saved = await idb.get('kv', 'state'); if (saved) { S.zones = saved.zones || {}; S.bins = saved.bins || {}; S.plan = saved.plan || {}; } }
   catch { toast('This phone blocked storage — totes will not be saved.', 8000); }
   route();
+  // One-time load of the basement inventory from the video walkthrough (Dec 2026). Adds only; never erases.
+  if (!lsGet('basement.seed.video1')) {
+    try {
+      const r = await fetch('seed-video.xlsx');
+      if (r.ok) { await importFile(new File([await r.blob()], 'seed-video.xlsx', { type: XLSX_MIME })); lsSet('basement.seed.video1', Date.now()); toast('Your basement video inventory was added: 10 sections and 115 items.', 8000); }
+    } catch {}
+  }
   const cfg = lsGet(SYNC_KEY);
   if (cfg) Sync.start(cfg).catch((e) => { Sync.state = 'error'; stats(); toast('Sync is offline: ' + e.message, 6000); });
   if ('serviceWorker' in navigator && location.protocol === 'https:' && !window.Android) navigator.serviceWorker.register('sw.js').catch(() => {});

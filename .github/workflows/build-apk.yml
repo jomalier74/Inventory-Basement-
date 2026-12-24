@@ -26,7 +26,7 @@ jobs:
       - name: Copy the web app into the APK
         run: |
           mkdir -p app/src/main/assets/www
-          cp index.html app.js manifest.json icon-192.png icon-512.png app/src/main/assets/www/
+          cp index.html app.js manifest.json icon-192.png icon-512.png seed-video.xlsx app/src/main/assets/www/
 
       - name: Build
         shell: bash
